@@ -1,9 +1,11 @@
 import React from 'react';
 import { Claim, CAPA, Config, derived } from '../domain';
-import { StatusBadge, SLAStatusBadge } from '../components/StatusBadge';
+import { StatusBadge } from '../components/StatusBadge';
+import { useAuth } from '../AuthContext';
+import { formatWelcomeHeading, getMyTasksTillToday } from '../tasks';
 import { 
   FileText, FolderOpen, ShieldAlert, Award, AlertTriangle, 
-  CheckCircle2, Clock, BarChart3, TrendingUp, HelpCircle 
+  CheckCircle2, Clock, ClipboardList, Calendar, ArrowUpRight 
 } from 'lucide-react';
 
 interface DashboardPageProps {
@@ -15,7 +17,10 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({ claims, capas, config, onFilterSelect, onSelectClaim }: DashboardPageProps) {
+  const { currentUser } = useAuth();
   const rows = claims.map(c => ({ c, d: derived(c, config) }));
+  const myTasks = getMyTasksTillToday(capas, claims, currentUser);
+  const openTasksCount = myTasks.filter(t => t.status !== 'Completed').length;
 
   const metrics = {
     total: claims.length,
@@ -56,6 +61,84 @@ export function DashboardPage({ claims, capas, config, onFilterSelect, onSelectC
 
   return (
     <div className="dashboard-page">
+      {/* PERSONALISED WELCOME HEADING */}
+      <div className="dashboard-welcome-bar">
+        <h2 className="dashboard-welcome-heading">
+          {formatWelcomeHeading(currentUser)}
+        </h2>
+        <span className="dashboard-welcome-meta">
+          {currentUser.employeeId} · {currentUser.role} · {currentUser.branch}
+        </span>
+      </div>
+
+      {/* MY TASKS TILL TODAY */}
+      <section className="enterprise-card my-tasks-card" aria-label="My Tasks till Today">
+        <div className="my-tasks-header">
+          <div>
+            <span className="section-subtitle">ASSIGNED WORKLIST · TILL TODAY</span>
+            <h3 className="card-title">My Tasks till Today</h3>
+          </div>
+          <div className="my-tasks-header-right">
+            <span className="my-tasks-count-pill">
+              {myTasks.length === 0
+                ? '0 Tasks'
+                : `${openTasksCount} Active · ${myTasks.length} Total`}
+            </span>
+            <ClipboardList className="card-header-icon" size={20} />
+          </div>
+        </div>
+
+        {myTasks.length === 0 ? (
+          <div className="my-tasks-empty-state">
+            <CheckCircle2 size={18} className="text-green" />
+            <div className="my-tasks-empty-copy">
+              <strong>No tasks assigned to you till today.</strong>
+              <span>
+                Only genuine task/CAPA action items assigned to your account appear here; dedicated task &amp; reminder assignments are not yet configured in the system.
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="my-tasks-list">
+            {myTasks.map(task => {
+              const linked = task.linkedClaim;
+              return (
+                <div
+                  key={task.id}
+                  className={`my-task-row ${linked ? 'clickable' : ''} status-${task.status.toLowerCase().replace(/\s+/g, '-')}`}
+                  onClick={() => {
+                    if (linked) onSelectClaim(linked);
+                  }}
+                >
+                  <div className="my-task-date">
+                    <Calendar size={13} />
+                    <span className="date-main">{task.taskDate || '—'}</span>
+                  </div>
+                  <div className="my-task-main">
+                    <div className="my-task-title-line">
+                      <span className="my-task-ref">{task.referenceNo}</span>
+                      {task.claimNo && (
+                        <span className="my-task-claim-ref">Claim #{task.claimNo}</span>
+                      )}
+                      <strong className="my-task-title">{task.title}</strong>
+                    </div>
+                    {task.description && task.description !== task.title && (
+                      <span className="my-task-desc">{task.description}</span>
+                    )}
+                  </div>
+                  <div className="my-task-actions">
+                    <StatusBadge status={task.status} type={task.badgeType} />
+                    {linked && (
+                      <ArrowUpRight size={15} className="my-task-open-icon" aria-label={`Open claim ${task.claimNo}`} />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* SAMPLE DATA DEMO NOTIFICATION BANNER */}
       <div className="demo-notice-banner">
         <span className="demo-badge">PILOT DEMO MODE</span>

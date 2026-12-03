@@ -641,8 +641,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
   };
 
   const sections = [
-    { id: 'closure', label: 'Closure Control & 4 Gates', icon: ShieldCheck },
-    { id: 'ledger', label: 'Claim Ledger', icon: ListOrdered },
     { id: 'info', label: 'Section 1: Claim Information', icon: FileText },
     { id: 'customer', label: 'Section 1: Customer / Product', icon: Package },
     { id: 'parts', label: 'Section 1: Defect Evidence', icon: Camera },
@@ -653,122 +651,14 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     { id: 'auto', label: 'Section 4: Yellow Auto Fields', icon: Award },
     { id: 'finance', label: 'Finance & Receivables', icon: DollarSign },
     { id: 'capa', label: 'CAPA Controls', icon: HelpCircle },
+    { id: 'closure', label: 'Closure Control & 4 Gates', icon: ShieldCheck },
+    { id: 'ledger', label: 'Claim Ledger', icon: ListOrdered },
     { id: 'vault', label: 'Document Vault', icon: FolderOpen },
     { id: 'audit', label: 'Audit Trail', icon: History }
   ];
 
-  return (
-    <div className="overlay">
-      <aside className="enterprise-drawer">
-        {/* DRAWER HEADER */}
-        <header className="drawer-header">
-          <div className="header-meta">
-            <div className="title-row">
-              <span className="qms-tag">CONTROLLED CLAIM RECORD</span>
-              <StatusBadge status={c.source || 'MANUAL_PILOT'} type="info" />
-              <StatusBadge status={d.final === 'Closed' ? 'Closed' : d.status} type={d.final === 'Closed' ? 'ok' : 'w'} />
-              {c.approvalStatus === 'Approved' && (
-                <span className="status-badge-approved">✓ QA Approved</span>
-              )}
-            </div>
-            <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
-            <p className="claim-sub">
-              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in required call & component details below.'}
-            </p>
-          </div>
-          <div className="header-actions">
-            <button 
-              type="button" 
-              className="secondary-btn" 
-              onClick={() => {
-                const res = generateMilestonePdf('CLAIM_NOTE', c);
-                viewPdf(res.dataUrl);
-              }}
-              title="Preview Claims Application Sheet PDF"
-            >
-              <FileText size={16} />
-              <span>Claims Sheet</span>
-            </button>
-            {c.approvalStatus !== 'Approved' && (
-              <button 
-                type="button" 
-                className={`secondary-btn approve-btn ${!canApproveClaim ? 'btn-disabled' : ''}`} 
-                onClick={() => {
-                  if (canApproveClaim) handleApproveClaim();
-                  else alert('Insufficient Privileges: Claim Approval (claim:approve) permission required.');
-                }}
-                disabled={!canApproveClaim}
-                title={canApproveClaim ? "Authorize Technical & Warranty Approval" : "Claim Approval (claim:approve) permission required"}
-              >
-                {!canApproveClaim ? <Lock size={15} /> : <Award size={16} />}
-                <span>Approve Claim</span>
-              </button>
-            )}
-            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
-            <button type="button" className="primary-btn" onClick={save}>
-              <Save size={16} />
-              <span>Save Changes</span>
-            </button>
-            <button type="button" className="drawer-close-x" onClick={onClose}>×</button>
-          </div>
-        </header>
-
-        {/* TEAM PERMISSIONS WORKFLOW BANNER (CLAIM WORKFLOW SPEC) */}
-        <div className="drawer-team-banner">
-          <div className="drawer-team-banner-left">
-            <span>User: <strong>{currentUser.name}</strong></span>
-            <span>•</span>
-            <span>Workflow Team:</span>
-            <span className={`team-badge team-badge-${userTeam.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}>
-              {userTeam}
-            </span>
-          </div>
-          <div className="drawer-team-banner-right">
-            <span className={`team-indicator-tag ${canEditService ? 'team-badge-service' : 'readonly'}`} title="Section 1: Claim Information & Defect Details">
-              Sec 1: {canEditService ? '✓ Service (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className={`team-indicator-tag ${canEditInput ? 'team-badge-input' : 'readonly'}`} title="Section 2: Commercial & Invoice Numbers">
-              Sec 2: {canEditInput ? '✓ Input (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className={`team-indicator-tag ${canEditStore ? 'team-badge-store' : 'readonly'}`} title="Section 3: Stores, GRN & Movement">
-              Sec 3: {canEditStore ? '✓ Store (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className="team-indicator-tag team-badge-auto" title="Section 4: Auto-Generated Fields">
-              Sec 4: ⚡ Auto
-            </span>
-          </div>
-        </div>
-
-        {/* SECTION QUICK FILTER TABS */}
-        <div className="drawer-nav-bar">
-          <button 
-            type="button"
-            className={`drawer-nav-tab ${activeTabSection === 'all' ? 'active' : ''}`}
-            onClick={() => setActiveTabSection('all')}
-          >
-            All Sections
-          </button>
-          {sections.map(s => {
-            const Icon = s.icon;
-            return (
-              <button
-                type="button"
-                key={s.id}
-                className={`drawer-nav-tab ${activeTabSection === s.id ? 'active' : ''}`}
-                onClick={() => setActiveTabSection(s.id)}
-              >
-                <Icon size={14} />
-                <span>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* DRAWER MAIN CONTENT */}
-        <main className="drawer-body">
-
-          {/* 1. CLOSURE CONTROL & 4 GATES */}
-          {(activeTabSection === 'all' || activeTabSection === 'closure') && (
+  {/* SECTION RENDER HELPERS - PRESERVING EVERY ORIGINAL INPUT BLOCK EXACTLY */}
+  const renderClosureSection = () => (
             <div className="drawer-section-group">
               <GateVerification 
                 claim={c} 
@@ -779,10 +669,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               />
               <WorkflowTimeline claim={c} config={config} />
             </div>
-          )}
+  );
 
-          {/* 2. COMPLETE CLAIM LEDGER */}
-          {(activeTabSection === 'all' || activeTabSection === 'ledger') && (
+  const renderLedgerSection = () => (
             <div className="drawer-section-group">
               <ClaimLedger 
                 claim={c} 
@@ -792,10 +681,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 isClosed={d.final === 'Closed'} 
               />
             </div>
-          )}
+  );
 
-          {/* 3. CLAIM INFORMATION (SECTION 1 — SERVICE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'info') && (
+  const renderClaimInfoSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -966,10 +854,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 4. CUSTOMER / PRODUCT (SECTION 1 — SERVICE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'customer') && (
+  const renderCustomerProductSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1037,10 +924,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 5. PARTS & DEFECT EVIDENCE IMAGES */}
-          {(activeTabSection === 'all' || activeTabSection === 'parts' || activeTabSection === 'customer') && (
+  const renderPartManagerSection = () => (
             <div className="drawer-section-group">
               <PartManager
                 claim={c}
@@ -1052,10 +938,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 disabled={!canEditService}
               />
             </div>
-          )}
+  );
 
-          {/* 5. COMMERCIAL / INVOICE (SECTION 2 — INPUT TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'commercial') && (
+  const renderCommercialInvoiceSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1122,10 +1007,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 6 — OEM-MANDATORY FIRST CONTROL */}
-          {(activeTabSection === 'all' || activeTabSection === 'oem') && (
+  const renderOemSection = () => (
             <fieldset className="enterprise-fieldset highlight-oem-box">
               <legend><Building2 size={16} /> Block 6 — OEM-Mandatory First Control</legend>
               <p className="fieldset-notice">
@@ -1154,7 +1038,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     <option value="Partial">Partial</option>
                   </select>
                 </label>
-
                 {/* CHANGE 1: OEM SETTLEMENT EXPECTED / COMPLETED METHOD */}
                 <label className="form-field">
                   <span className="field-label">
@@ -1206,7 +1089,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </select>
                 </label>
-
                 <label className="form-field">
                   <span className="field-label">
                     Customer Response on Claim Status
@@ -1224,7 +1106,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </select>
                 </label>
               </div>
-
               {/* CHANGE 1 VISIBILITY: CLEAR SETTLEMENT METHOD BANNER WHEN SETTLED */}
               {c.oemClaimOutcome === 'Settled' && (
                 <div style={{ marginTop: '12px' }}>
@@ -1250,7 +1131,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   )}
                 </div>
               )}
-
               {/* CHANGE 2: PARTIAL CLAIM OUTCOME — ACCEPTED AND REJECTED ITEMS */}
               {c.oemClaimOutcome === 'Partial' && (
                 <div 
@@ -1280,7 +1160,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                       Outcome: Partial
                     </span>
                   </div>
-
                   {/* Clearly Distinguishable 2-Column Sections for Accepted vs Rejected */}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                     {/* SECTION A: ACCEPTED ITEMS / PARTS */}
@@ -1353,7 +1232,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                         </div>
                       )}
                     </div>
-
                     {/* SECTION B: REJECTED ITEMS / PARTS */}
                     <div 
                       className="rejected-parts-section" 
@@ -1428,10 +1306,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               )}
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 7 — INTERIM SOURCING CONTROLS (SECTION 3 — STORE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'interim') && (
+  const renderInterimSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1457,7 +1334,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     <option value="C">Option C: Local Purchase / Procurement</option>
                   </select>
                 </label>
-
                 {/* 5.1 Branch Transfer Request No. with Branch Selection */}
                 <div className="form-field">
                   <span className="field-label">Branch Transfer Request No.</span>
@@ -1493,7 +1369,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 {/* 5.2 Local PO No. with Vendor Selection */}
                 <div className="form-field">
                   <span className="field-label">Local PO No. & Vendor</span>
@@ -1529,7 +1404,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 {/* 5.3 Local Purchase GRN & Display GRN Date */}
                 <div className="form-field">
                   <span className="field-label">Local Purchase GRN & Date</span>
@@ -1579,7 +1453,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 <label className="form-field">
                   <span className="field-label">Temporary Local Purchase Cost (₹)</span>
                   <input 
@@ -1592,10 +1465,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 8 — MATERIAL MOVEMENT AND LOGISTICS (SECTION 3 — STORE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'movement') && (
+  const renderMovementSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1768,10 +1640,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* SECTION 4 — YELLOW SECTION: AUTOMATICALLY GENERATED FIELDS */}
-          {(activeTabSection === 'all' || activeTabSection === 'auto' || activeTabSection === 'movement') && (
+  const renderAutoFieldsSection = () => (
             <fieldset className="enterprise-fieldset auto-yellow-section">
               <legend>
                 <Sparkles size={16} /> Section 4 — Automatically Generated Fields (Excel Workflow)
@@ -1798,7 +1669,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived: Closed once customer receipt / part outward is confirmed
                   </div>
                 </div>
-
                 {/* 2. Organization Claim Status */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1814,7 +1684,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived: Closed once all 4 closure gates pass & formal note generated
                   </div>
                 </div>
-
                 {/* 3. Final Status (Auto) */}
                 <div className="auto-metric-card" style={{ gridColumn: 'span 2' }}>
                   <div className="auto-metric-label">
@@ -1836,7 +1705,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived from Vendor Response, Damaged Part Inward & Outward status
                   </div>
                 </div>
-
                 {/* 4. call to challan */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1850,7 +1718,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Calculated: Days between Call Date ({c.callDate || 'N/A'}) & Challan Date ({c.challanDate || 'N/A'})
                   </div>
                 </div>
-
                 {/* 5. claim to challan Ageing */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1866,10 +1733,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 9. FINANCE */}
-          {(activeTabSection === 'all' || activeTabSection === 'finance') && (
+  const renderFinanceSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend><DollarSign size={16} /> 9. FINANCE & RECEIVABLES</legend>
               <div className="form-grid-3">
@@ -1914,10 +1780,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 10. CAPA */}
-          {(activeTabSection === 'all' || activeTabSection === 'capa') && (
+  const renderCapaSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend><HelpCircle size={16} /> 10. CAPA & ISO CLAUSE CONTROLS</legend>
               <div className="form-grid-3">
@@ -1940,10 +1805,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 11. DOCUMENT VAULT */}
-          {(activeTabSection === 'all' || activeTabSection === 'vault') && (
+  const renderVaultSection = () => (
             <div className="drawer-section-group">
               <DocumentVault 
                 claim={c} 
@@ -1951,10 +1815,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 onAddDocument={handleAddVaultDocument} 
               />
             </div>
-          )}
+  );
 
-          {/* 12. AUDIT TRAIL (STRICTLY SEPARATED SYSTEM LOGS) */}
-          {(activeTabSection === 'all' || activeTabSection === 'audit') && (
+  const renderAuditSection = () => (
             <div className="audit-trail-container">
               <div className="section-title-bar">
                 <History size={16} />
@@ -1994,8 +1857,183 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </table>
               </div>
             </div>
-          )}
+  );
 
+
+  return (
+    <div className="overlay">
+      <aside className="enterprise-drawer">
+        {/* DRAWER HEADER */}
+        <header className="drawer-header">
+          <div className="header-meta">
+            <div className="title-row">
+              <span className="qms-tag">CONTROLLED CLAIM RECORD</span>
+              <StatusBadge status={c.source || 'MANUAL_PILOT'} type="info" />
+              <StatusBadge status={d.final === 'Closed' ? 'Closed' : d.status} type={d.final === 'Closed' ? 'ok' : 'w'} />
+              {c.approvalStatus === 'Approved' && (
+                <span className="status-badge-approved">✓ QA Approved</span>
+              )}
+            </div>
+            <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
+            <p className="claim-sub">
+              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in required call & component details below.'}
+            </p>
+          </div>
+          <div className="header-actions">
+            <button 
+              type="button" 
+              className="secondary-btn" 
+              onClick={() => {
+                const res = generateMilestonePdf('CLAIM_NOTE', c);
+                viewPdf(res.dataUrl);
+              }}
+              title="Preview Claims Application Sheet PDF"
+            >
+              <FileText size={16} />
+              <span>Claims Sheet</span>
+            </button>
+            {c.approvalStatus !== 'Approved' && (
+              <button 
+                type="button" 
+                className={`secondary-btn approve-btn ${!canApproveClaim ? 'btn-disabled' : ''}`} 
+                onClick={() => {
+                  if (canApproveClaim) handleApproveClaim();
+                  else alert('Insufficient Privileges: Claim Approval (claim:approve) permission required.');
+                }}
+                disabled={!canApproveClaim}
+                title={canApproveClaim ? "Authorize Technical & Warranty Approval" : "Claim Approval (claim:approve) permission required"}
+              >
+                {!canApproveClaim ? <Lock size={15} /> : <Award size={16} />}
+                <span>Approve Claim</span>
+              </button>
+            )}
+            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
+            <button type="button" className="primary-btn" onClick={save}>
+              <Save size={16} />
+              <span>Save Changes</span>
+            </button>
+            <button type="button" className="drawer-close-x" onClick={onClose}>×</button>
+          </div>
+        </header>
+
+        {/* TEAM PERMISSIONS WORKFLOW BANNER (CLAIM WORKFLOW SPEC) */}
+        <div className="drawer-team-banner">
+          <div className="drawer-team-banner-left">
+            <span>User: <strong>{currentUser.name}</strong></span>
+            <span>•</span>
+            <span>Workflow Team:</span>
+            <span className={`team-badge team-badge-${userTeam.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}>
+              {userTeam}
+            </span>
+          </div>
+          <div className="drawer-team-banner-right">
+            <span className={`team-indicator-tag ${canEditService ? 'team-badge-service' : 'readonly'}`} title="Section 1: Claim Information & Defect Details">
+              Sec 1: {canEditService ? '✓ Service (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className={`team-indicator-tag ${canEditInput ? 'team-badge-input' : 'readonly'}`} title="Section 2: Commercial & Invoice Numbers">
+              Sec 2: {canEditInput ? '✓ Input (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className={`team-indicator-tag ${canEditStore ? 'team-badge-store' : 'readonly'}`} title="Section 3: Stores, GRN & Movement">
+              Sec 3: {canEditStore ? '✓ Store (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className="team-indicator-tag team-badge-auto" title="Section 4: Auto-Generated Fields">
+              Sec 4: ⚡ Auto
+            </span>
+          </div>
+        </div>
+
+        {/* SECTION QUICK FILTER TABS */}
+        <div className="drawer-nav-bar">
+          <button 
+            type="button"
+            className={`drawer-nav-tab ${activeTabSection === 'all' ? 'active' : ''}`}
+            onClick={() => setActiveTabSection('all')}
+          >
+            All Sections
+          </button>
+          {sections.map(s => {
+            const Icon = s.icon;
+            return (
+              <button
+                type="button"
+                key={s.id}
+                className={`drawer-nav-tab ${activeTabSection === s.id ? 'active' : ''}`}
+                onClick={() => setActiveTabSection(s.id)}
+              >
+                <Icon size={14} />
+                <span>{s.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* DRAWER MAIN CONTENT */}
+        {/* DRAWER MAIN CONTENT */}
+        <main className="drawer-body">
+          {activeTabSection === "all" ? (
+            <div className="erp-layout-container">
+              {/* TIER 1: TOP SECTION — MAIN DOCUMENT & CLAIM INFORMATION (ERP TOP PANEL) */}
+              <section className="erp-main-info-section" aria-label="Claim Document Information">
+                <div className="erp-main-info-col-left">
+                  {renderClaimInfoSection()}
+                </div>
+                <div className="erp-main-info-col-right">
+                  {renderCustomerProductSection()}
+                  {renderCommercialInvoiceSection()}
+                </div>
+              </section>
+
+              {/* TIER 2: MIDDLE SECTION — PRODUCT & DEFECT DETAILS TABLE (ERP PRODUCT TABLE) */}
+              <section className="erp-products-section" aria-label="Itemized Defect Parts and Evidence">
+                {renderPartManagerSection()}
+              </section>
+
+              {/* TIER 3: BOTTOM SECTION — SUPPORTING WORKFLOW SECTIONS (ERP SIDE-BY-SIDE PANELS) */}
+              <section className="erp-supporting-grid" aria-label="Workflow and Supporting Sections">
+                <div className="erp-supporting-col-left">
+                  {renderOemSection()}
+                  {renderInterimSection()}
+                  {renderMovementSection()}
+                  {renderFinanceSection()}
+                  {renderCapaSection()}
+                </div>
+                <div className="erp-supporting-col-right">
+                  {renderClosureSection()}
+                  {renderAutoFieldsSection()}
+                  {renderLedgerSection()}
+                  {renderVaultSection()}
+                  {renderAuditSection()}
+                </div>
+              </section>
+            </div>
+          ) : (
+            <div className="single-section-view">
+              {activeTabSection === "info" && renderClaimInfoSection()}
+              {activeTabSection === "customer" && (
+                <>
+                  {renderCustomerProductSection()}
+                  {renderPartManagerSection()}
+                </>
+              )}
+              {activeTabSection === "parts" && renderPartManagerSection()}
+              {activeTabSection === "commercial" && renderCommercialInvoiceSection()}
+              {activeTabSection === "oem" && renderOemSection()}
+              {activeTabSection === "interim" && renderInterimSection()}
+              {activeTabSection === "movement" && (
+                <>
+                  {renderMovementSection()}
+                  {renderAutoFieldsSection()}
+                </>
+              )}
+              {activeTabSection === "auto" && renderAutoFieldsSection()}
+              {activeTabSection === "finance" && renderFinanceSection()}
+              {activeTabSection === "capa" && renderCapaSection()}
+              {activeTabSection === "closure" && renderClosureSection()}
+              {activeTabSection === "ledger" && renderLedgerSection()}
+              {activeTabSection === "vault" && renderVaultSection()}
+              {activeTabSection === "audit" && renderAuditSection()}
+            </div>
+          )}
         </main>
 
         {/* DRAWER FOOTER */}
