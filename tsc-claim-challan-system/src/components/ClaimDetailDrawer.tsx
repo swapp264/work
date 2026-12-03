@@ -3,7 +3,10 @@ import {
   Claim, Config, CATEGORIES, derived, validate, ClaimEvent, 
   ClaimDocument, gates, ClaimPart, ClaimPartImage, getFinancialYear, 
   FINANCIAL_YEARS, generateNextClaimNumber, commitClaimSequence,
-  validateTeamFieldChanges, computeAutoFields, Outcome 
+  validateTeamFieldChanges, computeAutoFields, Outcome, Response, SettlementMethod,
+  applyOemOutcomeChange, applyOemOutcomeRemarkChange, applyOemSettlementChange,
+  applyVendorResponseChange, applyVendorResponseRemarkChange,
+  applyCapaStatusChange, applyCapaRemarkChange
 } from '../domain';
 import { 
   BRANCHES, 
@@ -148,41 +151,31 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
 
   // Handle OEM Claim Outcome changes safely avoiding stale or inconsistent values
   const handleOutcomeChange = (newOutcome: Outcome) => {
-    setC(prev => {
-      const updated = { ...prev, oemClaimOutcome: newOutcome };
-      if (newOutcome === 'Settled') {
-        // Sync settlement method with existing expected or method
-        const method = prev.oemSettlementMethod || prev.oemSettlementExpected || '';
-        updated.oemSettlementExpected = method;
-        updated.oemSettlementMethod = method;
-        // Clear partial breakdown since claim is fully settled
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Rejected') {
-        // Clear settlement and partial details since claim is rejected
-        updated.oemSettlementExpected = '';
-        updated.oemSettlementMethod = '';
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Pending') {
-        // Completed settlement method is not applicable while pending
-        updated.oemSettlementMethod = '';
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Partial') {
-        // Completed settlement method is not applicable for partial
-        updated.oemSettlementMethod = '';
-      }
-      return updated;
-    });
+    setC(prev => applyOemOutcomeChange(prev, newOutcome));
   };
 
-  const handleSettlementChange = (val: '' | 'Replacement' | 'Credit Note') => {
-    setC(prev => ({
-      ...prev,
-      oemSettlementExpected: val,
-      oemSettlementMethod: prev.oemClaimOutcome === 'Settled' ? val : ''
-    }));
+  const handleOutcomeRemarkChange = (text: string) => {
+    setC(prev => applyOemOutcomeRemarkChange(prev, text));
+  };
+
+  const handleSettlementChange = (val: SettlementMethod) => {
+    setC(prev => applyOemSettlementChange(prev, val));
+  };
+
+  const handleVendorResponseChange = (val: Response) => {
+    setC(prev => applyVendorResponseChange(prev, val));
+  };
+
+  const handleVendorResponseRemarkChange = (text: string) => {
+    setC(prev => applyVendorResponseRemarkChange(prev, text));
+  };
+
+  const handleCapaStatusChange = (val: Claim['capaStatus']) => {
+    setC(prev => applyCapaStatusChange(prev, val));
+  };
+
+  const handleCapaRemarkChange = (text: string) => {
+    setC(prev => applyCapaRemarkChange(prev, text));
   };
 
   // Extract parts list for quick-add in Partial Outcome Breakdown
@@ -841,6 +834,32 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </label>
+                {(c.approvalStatus === 'Approved' || c.approvalStatus === 'Rejected') && (
+                  <label className="form-field span-3 dynamic-remark-field">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.approvalStatus === 'Rejected'
+                          ? 'Reason for Rejection (Technical Approval)'
+                          : 'Technical Approval Remark'}
+                      </span>
+                      <span className={`dynamic-remark-badge ${c.approvalStatus === 'Rejected' ? 'badge-bad' : 'badge-ok'}`}>
+                        {c.approvalStatus}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.approvalRemarks || ''}
+                      onChange={e => set('approvalRemarks', e.target.value)}
+                      placeholder={
+                        c.approvalStatus === 'Rejected'
+                          ? 'Specify technical/QA rejection reason...'
+                          : 'Record technical verification & approval justification...'
+                      }
+                      disabled={!canEditService && !canApproveClaim}
+                      className={(!canEditService && !canApproveClaim) ? 'field-locked' : ''}
+                    />
+                  </label>
+                )}
                 <label className="form-field span-3">
                   <span className="field-label">Technical Description / Defect Details</span>
                   <textarea 
@@ -1038,73 +1057,160 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     <option value="Partial">Partial</option>
                   </select>
                 </label>
-                {/* CHANGE 1: OEM SETTLEMENT EXPECTED / COMPLETED METHOD */}
-                <label className="form-field">
-                  <span className="field-label">
-                    {c.oemClaimOutcome === 'Settled' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Completed As</span>
-                        <span style={{ fontSize: '10px', color: '#15803d', background: '#dcfce7', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          Settled
+                {/* CHANGE 1: DYNAMIC REMARK BOX FOR SELECTED OEM CLAIM OUTCOME */}
+                {c.oemClaimOutcome && (
+                  <label className="form-field span-3 dynamic-remark-field" data-testid="oem-outcome-remark-box">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.oemClaimOutcome === 'Rejected'
+                          ? 'Reason for Rejection (OEM Claim Outcome)'
+                          : c.oemClaimOutcome === 'Settled'
+                          ? 'Settlement Remark (OEM Claim Outcome)'
+                          : c.oemClaimOutcome === 'Partial'
+                          ? 'Partial Outcome Remark (OEM Claim Outcome)'
+                          : 'Pending Outcome Remark (OEM Claim Outcome)'}
+                      </span>
+                      <span
+                        className={`dynamic-remark-badge ${
+                          c.oemClaimOutcome === 'Settled'
+                            ? 'badge-ok'
+                            : c.oemClaimOutcome === 'Rejected'
+                            ? 'badge-bad'
+                            : c.oemClaimOutcome === 'Partial'
+                            ? 'badge-info'
+                            : 'badge-w'
+                        }`}
+                      >
+                        {c.oemClaimOutcome}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.oemOutcomeRemark ?? c.oemOutcomeRemarks?.[c.oemClaimOutcome] ?? ''}
+                      onChange={e => handleOutcomeRemarkChange(e.target.value)}
+                      placeholder={
+                        c.oemClaimOutcome === 'Rejected'
+                          ? 'Explain why the OEM rejected this claim...'
+                          : c.oemClaimOutcome === 'Settled'
+                          ? 'Explain OEM settlement confirmation or adjustment notes...'
+                          : c.oemClaimOutcome === 'Partial'
+                          ? 'Explain why the OEM approved only part of this claim...'
+                          : 'Explain current pending status or awaiting OEM action...'
+                      }
+                    />
+                  </label>
+                )}
+                {/* CHANGE 1 & 2: OEM SETTLEMENT EXPECTED / COMPLETED METHOD + OTHERS DETAILS */}
+                <div className="form-field">
+                  <label className="form-field">
+                    <span className="field-label">
+                      {c.oemClaimOutcome === 'Settled' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Completed As</span>
+                          <span style={{ fontSize: '10px', color: '#15803d', background: '#dcfce7', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            Settled
+                          </span>
+                        </span>
+                      ) : c.oemClaimOutcome === 'Rejected' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Expected</span>
+                          <span style={{ fontSize: '10px', color: '#b91c1c', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            N/A (Rejected)
+                          </span>
+                        </span>
+                      ) : c.oemClaimOutcome === 'Partial' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Expected</span>
+                          <span style={{ fontSize: '10px', color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            Accepted Items
+                          </span>
+                        </span>
+                      ) : (
+                        'OEM Settlement Expected'
+                      )}
+                    </span>
+                    <select 
+                      value={c.oemSettlementExpected} 
+                      onChange={e => handleSettlementChange(e.target.value as SettlementMethod)}
+                      disabled={c.oemClaimOutcome === 'Rejected'}
+                      className={c.oemClaimOutcome === 'Rejected' ? 'field-locked' : ''}
+                    >
+                      {c.oemClaimOutcome === 'Settled' ? (
+                        <>
+                          <option value="">— Select Completed Settlement Method —</option>
+                          <option value="Replacement">Replacement (Physical Replacement Part/Unit Provided)</option>
+                          <option value="Credit Note">Credit Note (Financial Credit Note Issued by OEM)</option>
+                          <option value="Others">Others (Specify Alternative Settlement Method)</option>
+                        </>
+                      ) : c.oemClaimOutcome === 'Rejected' ? (
+                        <option value="">— N/A (Claim Rejected by OEM) —</option>
+                      ) : (
+                        <>
+                          <option value="">— Select Expected Settlement —</option>
+                          <option value="Replacement">Replacement</option>
+                          <option value="Credit Note">Credit Note</option>
+                          <option value="Others">Others</option>
+                        </>
+                      )}
+                    </select>
+                  </label>
+                  {c.oemClaimOutcome !== 'Rejected' && c.oemSettlementExpected === 'Others' && (
+                    <label className="form-field dynamic-remark-field dynamic-remark-inline" data-testid="oem-settlement-others-box">
+                      <span className="field-label dynamic-remark-label">
+                        <span>Settlement Details (Others)</span>
+                        <span className="dynamic-remark-badge badge-info">Others</span>
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={c.oemSettlementOtherDetails || ''}
+                        onChange={e => set('oemSettlementOtherDetails', e.target.value)}
+                        placeholder="Specify alternative OEM settlement method or details..."
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="form-field">
+                  <label className="form-field">
+                    <span className="field-label">
+                      Customer Response on Claim Status
+                      <span style={{ fontSize: '10px', color: '#1d4ed8', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px', marginLeft: '4px' }}>Input Team</span>
+                    </span>
+                    <select 
+                      value={c.vendorResponse} 
+                      onChange={e => handleVendorResponseChange(e.target.value as Response)}
+                      disabled={!canEditInput}
+                      className={!canEditInput ? 'field-locked' : ''}
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Approved">Approved</option>
+                      <option value="Reject">Reject</option>
+                    </select>
+                  </label>
+                  {(c.vendorResponse === 'Approved' || c.vendorResponse === 'Reject') && (
+                    <label className="form-field dynamic-remark-field dynamic-remark-inline" data-testid="vendor-response-remark-box">
+                      <span className="field-label dynamic-remark-label">
+                        <span>
+                          {c.vendorResponse === 'Reject' ? 'Reason for Rejection' : 'Approval Remark'}
+                        </span>
+                        <span className={`dynamic-remark-badge ${c.vendorResponse === 'Reject' ? 'badge-bad' : 'badge-ok'}`}>
+                          {c.vendorResponse}
                         </span>
                       </span>
-                    ) : c.oemClaimOutcome === 'Rejected' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Expected</span>
-                        <span style={{ fontSize: '10px', color: '#b91c1c', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          N/A (Rejected)
-                        </span>
-                      </span>
-                    ) : c.oemClaimOutcome === 'Partial' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Expected</span>
-                        <span style={{ fontSize: '10px', color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          Accepted Items
-                        </span>
-                      </span>
-                    ) : (
-                      'OEM Settlement Expected'
-                    )}
-                  </span>
-                  <select 
-                    value={c.oemSettlementExpected} 
-                    onChange={e => handleSettlementChange(e.target.value as any)}
-                    disabled={c.oemClaimOutcome === 'Rejected'}
-                    className={c.oemClaimOutcome === 'Rejected' ? 'field-locked' : ''}
-                  >
-                    {c.oemClaimOutcome === 'Settled' ? (
-                      <>
-                        <option value="">— Select Completed Settlement Method —</option>
-                        <option value="Replacement">Replacement (Physical Replacement Part/Unit Provided)</option>
-                        <option value="Credit Note">Credit Note (Financial Credit Note Issued by OEM)</option>
-                      </>
-                    ) : c.oemClaimOutcome === 'Rejected' ? (
-                      <option value="">— N/A (Claim Rejected by OEM) —</option>
-                    ) : (
-                      <>
-                        <option value="">— Select Expected Settlement —</option>
-                        <option value="Replacement">Replacement</option>
-                        <option value="Credit Note">Credit Note</option>
-                      </>
-                    )}
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span className="field-label">
-                    Customer Response on Claim Status
-                    <span style={{ fontSize: '10px', color: '#1d4ed8', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px', marginLeft: '4px' }}>Input Team</span>
-                  </span>
-                  <select 
-                    value={c.vendorResponse} 
-                    onChange={e => set('vendorResponse', e.target.value as any)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  >
-                    <option value="Pending">Pending</option>
-                    <option value="Approved">Approved</option>
-                    <option value="Reject">Reject</option>
-                  </select>
-                </label>
+                      <textarea
+                        rows={2}
+                        value={c.vendorResponseRemark ?? c.vendorResponseRemarks?.[c.vendorResponse] ?? ''}
+                        onChange={e => handleVendorResponseRemarkChange(e.target.value)}
+                        placeholder={
+                          c.vendorResponse === 'Reject'
+                            ? 'Explain why customer/claim status was rejected...'
+                            : 'Record customer approval confirmation or notes...'
+                        }
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
               {/* CHANGE 1 VISIBILITY: CLEAR SETTLEMENT METHOD BANNER WHEN SETTLED */}
               {c.oemClaimOutcome === 'Settled' && (
@@ -1115,17 +1221,22 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                         <CheckCircle2 size={16} color="#16a34a" />
                         <span style={{ fontSize: '12px', color: '#166534', fontWeight: 500 }}>
                           OEM Settlement Method Recorded: <strong>{c.oemSettlementExpected}</strong>
+                          {c.oemSettlementExpected === 'Others' && c.oemSettlementOtherDetails ? ` — ${c.oemSettlementOtherDetails}` : ''}
                         </span>
                       </div>
                       <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 600, background: '#dcfce7', padding: '2px 8px', borderRadius: '10px' }}>
-                        {c.oemSettlementExpected === 'Credit Note' ? 'Financial Credit Note Received' : 'Physical Replacement Part Received'}
+                        {c.oemSettlementExpected === 'Credit Note'
+                          ? 'Financial Credit Note Received'
+                          : c.oemSettlementExpected === 'Others'
+                          ? 'Alternative Settlement Recorded'
+                          : 'Physical Replacement Part Received'}
                       </span>
                     </div>
                   ) : (
                     <div style={{ padding: '8px 12px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #fde68a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <AlertTriangle size={16} color="#d97706" />
                       <span style={{ fontSize: '12px', color: '#92400e' }}>
-                        Claim outcome is marked as <strong>Settled</strong>. Please select whether the OEM provided a <strong>Credit Note</strong> or a <strong>Replacement</strong>.
+                        Claim outcome is marked as <strong>Settled</strong>. Please select whether the OEM provided a <strong>Credit Note</strong>, <strong>Replacement</strong>, or <strong>Others</strong>.
                       </span>
                     </div>
                   )}
@@ -1792,7 +1903,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
                 <label className="form-field">
                   <span className="field-label">CAPA Status</span>
-                  <select value={c.capaStatus} onChange={e => set('capaStatus', e.target.value as any)}>
+                  <select value={c.capaStatus} onChange={e => handleCapaStatusChange(e.target.value as any)}>
                     <option value="N/A">N/A</option>
                     <option value="Open">Open</option>
                     <option value="In Progress">In Progress</option>
@@ -1803,6 +1914,42 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   <span className="field-label">ISO Clause Ref.</span>
                   <input type="text" value={c.isoClauseRef} onChange={e => set('isoClauseRef', e.target.value)} placeholder="e.g. Cl. 8.7 / 10.2" />
                 </label>
+                {c.capaStatus !== 'N/A' && (
+                  <label className="form-field span-3 dynamic-remark-field" data-testid="capa-status-remark-box">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.capaStatus === 'Closed'
+                          ? 'CAPA Closure & Verification Remark'
+                          : c.capaStatus === 'In Progress'
+                          ? 'CAPA Progress Remark'
+                          : 'CAPA Open / Action Remark'}
+                      </span>
+                      <span
+                        className={`dynamic-remark-badge ${
+                          c.capaStatus === 'Closed'
+                            ? 'badge-ok'
+                            : c.capaStatus === 'Open'
+                            ? 'badge-bad'
+                            : 'badge-w'
+                        }`}
+                      >
+                        {c.capaStatus}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.capaRemark ?? c.capaRemarks?.[c.capaStatus] ?? ''}
+                      onChange={e => handleCapaRemarkChange(e.target.value)}
+                      placeholder={
+                        c.capaStatus === 'Closed'
+                          ? 'Record CAPA closure confirmation and effectiveness verification details...'
+                          : c.capaStatus === 'In Progress'
+                          ? 'Record corrective action progress and interim containment notes...'
+                          : 'Explain nonconformity trigger and required corrective action...'
+                      }
+                    />
+                  </label>
+                )}
               </div>
             </fieldset>
   );

@@ -9,6 +9,7 @@ import {
 export type YN = 'Y' | 'N';
 export type Outcome = 'Pending' | 'Settled' | 'Rejected' | 'Partial';
 export type Response = 'Pending' | 'Approved' | 'Reject';
+export type SettlementMethod = '' | 'Replacement' | 'Credit Note' | 'Others';
 export type Category = 
   | 'Damaged in transit'
   | 'Broken – Mfg defect'
@@ -168,9 +169,12 @@ export interface Claim {
   customerReceiptDate: string;
   oemClaimNo: string;
   oemClaimDate: string;
-  oemSettlementExpected: '' | 'Replacement' | 'Credit Note';
-  oemSettlementMethod?: '' | 'Replacement' | 'Credit Note';
+  oemSettlementExpected: SettlementMethod;
+  oemSettlementMethod?: SettlementMethod;
+  oemSettlementOtherDetails?: string;
   oemClaimOutcome: Outcome;
+  oemOutcomeRemark?: string;
+  oemOutcomeRemarks?: Partial<Record<Outcome, string>>;
   oemAcceptedParts?: string;
   oemRejectedParts?: string;
   oemReplacementReceived: YN;
@@ -178,6 +182,8 @@ export interface Claim {
   inventoryAdjusted: YN;
   financeReceivableCleared: YN;
   localPurchaseExpenseSettled: YN;
+  vendorResponseRemark?: string;
+  vendorResponseRemarks?: Partial<Record<Response, string>>;
   interimOption: '' | 'A' | 'B' | 'C';
   branchTransferRequestNo: string;
   branchTransferBranch?: string;
@@ -190,6 +196,8 @@ export interface Claim {
   rootCauseBrief: string;
   capaNo: string;
   capaStatus: 'Open' | 'In Progress' | 'Closed' | 'N/A';
+  capaRemark?: string;
+  capaRemarks?: Partial<Record<'Open' | 'In Progress' | 'Closed', string>>;
   isoClauseRef: string;
   createdAt: string;
   updatedAt: string;
@@ -367,7 +375,9 @@ export const INPUT_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'turelTaxInvoiceNo',
   'turelTaxInvoiceDate',
   'installationDate',
-  'vendorResponse'
+  'vendorResponse',
+  'vendorResponseRemark',
+  'vendorResponseRemarks'
 ];
 
 // Section 3 — Store Team Only (Light Orange / Peach in Excel)
@@ -1002,4 +1012,128 @@ export function buildFullClaimRegisterRow(
     auto.callToChallanDays,                               // 36. call to challan
     auto.claimToChallanAgeing                             // 37. claim to challan Ageing
   ];
+}
+
+// -------------------------------------------------------------
+// DYNAMIC OUTCOME / DECISION REMARK TRANSITION HELPERS
+// Keeps per-option remarks isolated and clears stale details.
+// -------------------------------------------------------------
+
+export function applyOemOutcomeChange(prev: Claim, newOutcome: Outcome): Claim {
+  const prevMap: Partial<Record<Outcome, string>> = { ...(prev.oemOutcomeRemarks || {}) };
+  if (prev.oemOutcomeRemark !== undefined && prev.oemClaimOutcome) {
+    prevMap[prev.oemClaimOutcome] = prev.oemOutcomeRemark;
+  }
+
+  const nextRemark = prevMap[newOutcome] ?? '';
+  const updated: Claim = {
+    ...prev,
+    oemClaimOutcome: newOutcome,
+    oemOutcomeRemarks: prevMap,
+    oemOutcomeRemark: nextRemark
+  };
+
+  if (newOutcome === 'Settled') {
+    const method = prev.oemSettlementMethod || prev.oemSettlementExpected || '';
+    updated.oemSettlementExpected = method;
+    updated.oemSettlementMethod = method;
+    if (method !== 'Others') {
+      updated.oemSettlementOtherDetails = '';
+    }
+    updated.oemAcceptedParts = '';
+    updated.oemRejectedParts = '';
+  } else if (newOutcome === 'Rejected') {
+    updated.oemSettlementExpected = '';
+    updated.oemSettlementMethod = '';
+    updated.oemSettlementOtherDetails = '';
+    updated.oemAcceptedParts = '';
+    updated.oemRejectedParts = '';
+  } else if (newOutcome === 'Pending') {
+    updated.oemSettlementMethod = '';
+    if (updated.oemSettlementExpected !== 'Others') {
+      updated.oemSettlementOtherDetails = '';
+    }
+    updated.oemAcceptedParts = '';
+    updated.oemRejectedParts = '';
+  } else if (newOutcome === 'Partial') {
+    updated.oemSettlementMethod = '';
+    if (updated.oemSettlementExpected !== 'Others') {
+      updated.oemSettlementOtherDetails = '';
+    }
+  }
+
+  return updated;
+}
+
+export function applyOemOutcomeRemarkChange(prev: Claim, text: string): Claim {
+  return {
+    ...prev,
+    oemOutcomeRemark: text,
+    oemOutcomeRemarks: {
+      ...(prev.oemOutcomeRemarks || {}),
+      [prev.oemClaimOutcome]: text
+    }
+  };
+}
+
+export function applyOemSettlementChange(prev: Claim, method: SettlementMethod): Claim {
+  return {
+    ...prev,
+    oemSettlementExpected: method,
+    oemSettlementMethod: prev.oemClaimOutcome === 'Settled' ? method : '',
+    oemSettlementOtherDetails: method === 'Others' ? (prev.oemSettlementOtherDetails || '') : ''
+  };
+}
+
+export function applyVendorResponseChange(prev: Claim, newResponse: Response): Claim {
+  const prevMap: Partial<Record<Response, string>> = { ...(prev.vendorResponseRemarks || {}) };
+  if (prev.vendorResponseRemark !== undefined && prev.vendorResponse && prev.vendorResponse !== 'Pending') {
+    prevMap[prev.vendorResponse] = prev.vendorResponseRemark;
+  }
+
+  return {
+    ...prev,
+    vendorResponse: newResponse,
+    vendorResponseRemarks: prevMap,
+    vendorResponseRemark: newResponse === 'Pending' ? '' : (prevMap[newResponse] ?? '')
+  };
+}
+
+export function applyVendorResponseRemarkChange(prev: Claim, text: string): Claim {
+  return {
+    ...prev,
+    vendorResponseRemark: text,
+    vendorResponseRemarks: {
+      ...(prev.vendorResponseRemarks || {}),
+      [prev.vendorResponse]: text
+    }
+  };
+}
+
+export function applyCapaStatusChange(prev: Claim, newStatus: Claim['capaStatus']): Claim {
+  const prevMap: Partial<Record<'Open' | 'In Progress' | 'Closed', string>> = { ...(prev.capaRemarks || {}) };
+  if (prev.capaRemark !== undefined && prev.capaStatus && prev.capaStatus !== 'N/A') {
+    prevMap[prev.capaStatus] = prev.capaRemark;
+  }
+
+  return {
+    ...prev,
+    capaStatus: newStatus,
+    capaRemarks: prevMap,
+    capaRemark: newStatus === 'N/A' ? '' : (prevMap[newStatus] ?? '')
+  };
+}
+
+export function applyCapaRemarkChange(prev: Claim, text: string): Claim {
+  if (prev.capaStatus === 'N/A') {
+    return { ...prev, capaRemark: text };
+  }
+  return {
+    ...prev,
+    capaRemark: text,
+    capaRemarks: {
+      ...(prev.capaRemarks || {}),
+      [prev.capaStatus]: text
+    }
+  };
 }

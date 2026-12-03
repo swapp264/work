@@ -7,7 +7,7 @@ import { CAPA, Claim, DEFAULT_CONFIG } from '../src/domain';
 import { MockRepository } from '../src/repository';
 import { demoCAPA, demoClaims } from '../src/seed';
 import { DashboardPage } from '../src/pages/DashboardPage';
-import { formatWelcomeHeading, getMyTasksTillToday, isTaskAssignedToUser } from '../src/tasks';
+import { formatWelcomeHeading, getLocalTodayIsoDate, getMyTasksTillToday, isTaskAssignedToUser } from '../src/tasks';
 
 // Tell React 19 test environment that act() is supported
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -254,7 +254,7 @@ describe('Dashboard Welcome Heading & My Tasks till Today', () => {
         rootCause5Why: 'Inadequate cushioning',
         correctiveAction: 'Inspect branch stock dispatch',
         actionOwner: 'Sunita Sharma',
-        targetDate: '2026-12-02',
+        targetDate: getLocalTodayIsoDate(),
         completionDate: '',
         effectivenessCheckDate: '',
         effectivenessVerified: 'Pending',
