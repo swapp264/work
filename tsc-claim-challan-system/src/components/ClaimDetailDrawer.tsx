@@ -3,7 +3,10 @@ import {
   Claim, Config, CATEGORIES, derived, validate, ClaimEvent, 
   ClaimDocument, gates, ClaimPart, ClaimPartImage, getFinancialYear, 
   FINANCIAL_YEARS, generateNextClaimNumber, commitClaimSequence,
-  validateTeamFieldChanges, computeAutoFields, Outcome 
+  validateTeamFieldChanges, computeAutoFields, Outcome, Response, SettlementMethod,
+  applyOemOutcomeChange, applyOemOutcomeRemarkChange, applyOemSettlementChange,
+  applyVendorResponseChange, applyVendorResponseRemarkChange,
+  applyCapaStatusChange, applyCapaRemarkChange
 } from '../domain';
 import { 
   BRANCHES, 
@@ -148,41 +151,31 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
 
   // Handle OEM Claim Outcome changes safely avoiding stale or inconsistent values
   const handleOutcomeChange = (newOutcome: Outcome) => {
-    setC(prev => {
-      const updated = { ...prev, oemClaimOutcome: newOutcome };
-      if (newOutcome === 'Settled') {
-        // Sync settlement method with existing expected or method
-        const method = prev.oemSettlementMethod || prev.oemSettlementExpected || '';
-        updated.oemSettlementExpected = method;
-        updated.oemSettlementMethod = method;
-        // Clear partial breakdown since claim is fully settled
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Rejected') {
-        // Clear settlement and partial details since claim is rejected
-        updated.oemSettlementExpected = '';
-        updated.oemSettlementMethod = '';
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Pending') {
-        // Completed settlement method is not applicable while pending
-        updated.oemSettlementMethod = '';
-        updated.oemAcceptedParts = '';
-        updated.oemRejectedParts = '';
-      } else if (newOutcome === 'Partial') {
-        // Completed settlement method is not applicable for partial
-        updated.oemSettlementMethod = '';
-      }
-      return updated;
-    });
+    setC(prev => applyOemOutcomeChange(prev, newOutcome));
   };
 
-  const handleSettlementChange = (val: '' | 'Replacement' | 'Credit Note') => {
-    setC(prev => ({
-      ...prev,
-      oemSettlementExpected: val,
-      oemSettlementMethod: prev.oemClaimOutcome === 'Settled' ? val : ''
-    }));
+  const handleOutcomeRemarkChange = (text: string) => {
+    setC(prev => applyOemOutcomeRemarkChange(prev, text));
+  };
+
+  const handleSettlementChange = (val: SettlementMethod) => {
+    setC(prev => applyOemSettlementChange(prev, val));
+  };
+
+  const handleVendorResponseChange = (val: Response) => {
+    setC(prev => applyVendorResponseChange(prev, val));
+  };
+
+  const handleVendorResponseRemarkChange = (text: string) => {
+    setC(prev => applyVendorResponseRemarkChange(prev, text));
+  };
+
+  const handleCapaStatusChange = (val: Claim['capaStatus']) => {
+    setC(prev => applyCapaStatusChange(prev, val));
+  };
+
+  const handleCapaRemarkChange = (text: string) => {
+    setC(prev => applyCapaRemarkChange(prev, text));
   };
 
   // Extract parts list for quick-add in Partial Outcome Breakdown
@@ -641,8 +634,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
   };
 
   const sections = [
-    { id: 'closure', label: 'Closure Control & 4 Gates', icon: ShieldCheck },
-    { id: 'ledger', label: 'Claim Ledger', icon: ListOrdered },
     { id: 'info', label: 'Section 1: Claim Information', icon: FileText },
     { id: 'customer', label: 'Section 1: Customer / Product', icon: Package },
     { id: 'parts', label: 'Section 1: Defect Evidence', icon: Camera },
@@ -653,122 +644,14 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     { id: 'auto', label: 'Section 4: Yellow Auto Fields', icon: Award },
     { id: 'finance', label: 'Finance & Receivables', icon: DollarSign },
     { id: 'capa', label: 'CAPA Controls', icon: HelpCircle },
+    { id: 'closure', label: 'Closure Control & 4 Gates', icon: ShieldCheck },
+    { id: 'ledger', label: 'Claim Ledger', icon: ListOrdered },
     { id: 'vault', label: 'Document Vault', icon: FolderOpen },
     { id: 'audit', label: 'Audit Trail', icon: History }
   ];
 
-  return (
-    <div className="overlay">
-      <aside className="enterprise-drawer">
-        {/* DRAWER HEADER */}
-        <header className="drawer-header">
-          <div className="header-meta">
-            <div className="title-row">
-              <span className="qms-tag">CONTROLLED CLAIM RECORD</span>
-              <StatusBadge status={c.source || 'MANUAL_PILOT'} type="info" />
-              <StatusBadge status={d.final === 'Closed' ? 'Closed' : d.status} type={d.final === 'Closed' ? 'ok' : 'w'} />
-              {c.approvalStatus === 'Approved' && (
-                <span className="status-badge-approved">✓ QA Approved</span>
-              )}
-            </div>
-            <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
-            <p className="claim-sub">
-              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in required call & component details below.'}
-            </p>
-          </div>
-          <div className="header-actions">
-            <button 
-              type="button" 
-              className="secondary-btn" 
-              onClick={() => {
-                const res = generateMilestonePdf('CLAIM_NOTE', c);
-                viewPdf(res.dataUrl);
-              }}
-              title="Preview Claims Application Sheet PDF"
-            >
-              <FileText size={16} />
-              <span>Claims Sheet</span>
-            </button>
-            {c.approvalStatus !== 'Approved' && (
-              <button 
-                type="button" 
-                className={`secondary-btn approve-btn ${!canApproveClaim ? 'btn-disabled' : ''}`} 
-                onClick={() => {
-                  if (canApproveClaim) handleApproveClaim();
-                  else alert('Insufficient Privileges: Claim Approval (claim:approve) permission required.');
-                }}
-                disabled={!canApproveClaim}
-                title={canApproveClaim ? "Authorize Technical & Warranty Approval" : "Claim Approval (claim:approve) permission required"}
-              >
-                {!canApproveClaim ? <Lock size={15} /> : <Award size={16} />}
-                <span>Approve Claim</span>
-              </button>
-            )}
-            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
-            <button type="button" className="primary-btn" onClick={save}>
-              <Save size={16} />
-              <span>Save Changes</span>
-            </button>
-            <button type="button" className="drawer-close-x" onClick={onClose}>×</button>
-          </div>
-        </header>
-
-        {/* TEAM PERMISSIONS WORKFLOW BANNER (CLAIM WORKFLOW SPEC) */}
-        <div className="drawer-team-banner">
-          <div className="drawer-team-banner-left">
-            <span>User: <strong>{currentUser.name}</strong></span>
-            <span>•</span>
-            <span>Workflow Team:</span>
-            <span className={`team-badge team-badge-${userTeam.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}>
-              {userTeam}
-            </span>
-          </div>
-          <div className="drawer-team-banner-right">
-            <span className={`team-indicator-tag ${canEditService ? 'team-badge-service' : 'readonly'}`} title="Section 1: Claim Information & Defect Details">
-              Sec 1: {canEditService ? '✓ Service (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className={`team-indicator-tag ${canEditInput ? 'team-badge-input' : 'readonly'}`} title="Section 2: Commercial & Invoice Numbers">
-              Sec 2: {canEditInput ? '✓ Input (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className={`team-indicator-tag ${canEditStore ? 'team-badge-store' : 'readonly'}`} title="Section 3: Stores, GRN & Movement">
-              Sec 3: {canEditStore ? '✓ Store (Edit)' : '🔒 Read-Only'}
-            </span>
-            <span className="team-indicator-tag team-badge-auto" title="Section 4: Auto-Generated Fields">
-              Sec 4: ⚡ Auto
-            </span>
-          </div>
-        </div>
-
-        {/* SECTION QUICK FILTER TABS */}
-        <div className="drawer-nav-bar">
-          <button 
-            type="button"
-            className={`drawer-nav-tab ${activeTabSection === 'all' ? 'active' : ''}`}
-            onClick={() => setActiveTabSection('all')}
-          >
-            All Sections
-          </button>
-          {sections.map(s => {
-            const Icon = s.icon;
-            return (
-              <button
-                type="button"
-                key={s.id}
-                className={`drawer-nav-tab ${activeTabSection === s.id ? 'active' : ''}`}
-                onClick={() => setActiveTabSection(s.id)}
-              >
-                <Icon size={14} />
-                <span>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* DRAWER MAIN CONTENT */}
-        <main className="drawer-body">
-
-          {/* 1. CLOSURE CONTROL & 4 GATES */}
-          {(activeTabSection === 'all' || activeTabSection === 'closure') && (
+  {/* SECTION RENDER HELPERS - PRESERVING EVERY ORIGINAL INPUT BLOCK EXACTLY */}
+  const renderClosureSection = () => (
             <div className="drawer-section-group">
               <GateVerification 
                 claim={c} 
@@ -779,10 +662,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               />
               <WorkflowTimeline claim={c} config={config} />
             </div>
-          )}
+  );
 
-          {/* 2. COMPLETE CLAIM LEDGER */}
-          {(activeTabSection === 'all' || activeTabSection === 'ledger') && (
+  const renderLedgerSection = () => (
             <div className="drawer-section-group">
               <ClaimLedger 
                 claim={c} 
@@ -792,10 +674,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 isClosed={d.final === 'Closed'} 
               />
             </div>
-          )}
+  );
 
-          {/* 3. CLAIM INFORMATION (SECTION 1 — SERVICE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'info') && (
+  const renderClaimInfoSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -953,6 +834,32 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </label>
+                {(c.approvalStatus === 'Approved' || c.approvalStatus === 'Rejected') && (
+                  <label className="form-field span-3 dynamic-remark-field">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.approvalStatus === 'Rejected'
+                          ? 'Reason for Rejection (Technical Approval)'
+                          : 'Technical Approval Remark'}
+                      </span>
+                      <span className={`dynamic-remark-badge ${c.approvalStatus === 'Rejected' ? 'badge-bad' : 'badge-ok'}`}>
+                        {c.approvalStatus}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.approvalRemarks || ''}
+                      onChange={e => set('approvalRemarks', e.target.value)}
+                      placeholder={
+                        c.approvalStatus === 'Rejected'
+                          ? 'Specify technical/QA rejection reason...'
+                          : 'Record technical verification & approval justification...'
+                      }
+                      disabled={!canEditService && !canApproveClaim}
+                      className={(!canEditService && !canApproveClaim) ? 'field-locked' : ''}
+                    />
+                  </label>
+                )}
                 <label className="form-field span-3">
                   <span className="field-label">Technical Description / Defect Details</span>
                   <textarea 
@@ -966,10 +873,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 4. CUSTOMER / PRODUCT (SECTION 1 — SERVICE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'customer') && (
+  const renderCustomerProductSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1037,10 +943,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 5. PARTS & DEFECT EVIDENCE IMAGES */}
-          {(activeTabSection === 'all' || activeTabSection === 'parts' || activeTabSection === 'customer') && (
+  const renderPartManagerSection = () => (
             <div className="drawer-section-group">
               <PartManager
                 claim={c}
@@ -1052,10 +957,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 disabled={!canEditService}
               />
             </div>
-          )}
+  );
 
-          {/* 5. COMMERCIAL / INVOICE (SECTION 2 — INPUT TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'commercial') && (
+  const renderCommercialInvoiceSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1122,10 +1026,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 6 — OEM-MANDATORY FIRST CONTROL */}
-          {(activeTabSection === 'all' || activeTabSection === 'oem') && (
+  const renderOemSection = () => (
             <fieldset className="enterprise-fieldset highlight-oem-box">
               <legend><Building2 size={16} /> Block 6 — OEM-Mandatory First Control</legend>
               <p className="fieldset-notice">
@@ -1154,77 +1057,161 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     <option value="Partial">Partial</option>
                   </select>
                 </label>
-
-                {/* CHANGE 1: OEM SETTLEMENT EXPECTED / COMPLETED METHOD */}
-                <label className="form-field">
-                  <span className="field-label">
-                    {c.oemClaimOutcome === 'Settled' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Completed As</span>
-                        <span style={{ fontSize: '10px', color: '#15803d', background: '#dcfce7', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          Settled
+                {/* CHANGE 1: DYNAMIC REMARK BOX FOR SELECTED OEM CLAIM OUTCOME */}
+                {c.oemClaimOutcome && (
+                  <label className="form-field span-3 dynamic-remark-field" data-testid="oem-outcome-remark-box">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.oemClaimOutcome === 'Rejected'
+                          ? 'Reason for Rejection (OEM Claim Outcome)'
+                          : c.oemClaimOutcome === 'Settled'
+                          ? 'Settlement Remark (OEM Claim Outcome)'
+                          : c.oemClaimOutcome === 'Partial'
+                          ? 'Partial Outcome Remark (OEM Claim Outcome)'
+                          : 'Pending Outcome Remark (OEM Claim Outcome)'}
+                      </span>
+                      <span
+                        className={`dynamic-remark-badge ${
+                          c.oemClaimOutcome === 'Settled'
+                            ? 'badge-ok'
+                            : c.oemClaimOutcome === 'Rejected'
+                            ? 'badge-bad'
+                            : c.oemClaimOutcome === 'Partial'
+                            ? 'badge-info'
+                            : 'badge-w'
+                        }`}
+                      >
+                        {c.oemClaimOutcome}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.oemOutcomeRemark ?? c.oemOutcomeRemarks?.[c.oemClaimOutcome] ?? ''}
+                      onChange={e => handleOutcomeRemarkChange(e.target.value)}
+                      placeholder={
+                        c.oemClaimOutcome === 'Rejected'
+                          ? 'Explain why the OEM rejected this claim...'
+                          : c.oemClaimOutcome === 'Settled'
+                          ? 'Explain OEM settlement confirmation or adjustment notes...'
+                          : c.oemClaimOutcome === 'Partial'
+                          ? 'Explain why the OEM approved only part of this claim...'
+                          : 'Explain current pending status or awaiting OEM action...'
+                      }
+                    />
+                  </label>
+                )}
+                {/* CHANGE 1 & 2: OEM SETTLEMENT EXPECTED / COMPLETED METHOD + OTHERS DETAILS */}
+                <div className="form-field">
+                  <label className="form-field">
+                    <span className="field-label">
+                      {c.oemClaimOutcome === 'Settled' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Completed As</span>
+                          <span style={{ fontSize: '10px', color: '#15803d', background: '#dcfce7', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            Settled
+                          </span>
+                        </span>
+                      ) : c.oemClaimOutcome === 'Rejected' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Expected</span>
+                          <span style={{ fontSize: '10px', color: '#b91c1c', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            N/A (Rejected)
+                          </span>
+                        </span>
+                      ) : c.oemClaimOutcome === 'Partial' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>OEM Settlement Expected</span>
+                          <span style={{ fontSize: '10px', color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                            Accepted Items
+                          </span>
+                        </span>
+                      ) : (
+                        'OEM Settlement Expected'
+                      )}
+                    </span>
+                    <select 
+                      value={c.oemSettlementExpected} 
+                      onChange={e => handleSettlementChange(e.target.value as SettlementMethod)}
+                      disabled={c.oemClaimOutcome === 'Rejected'}
+                      className={c.oemClaimOutcome === 'Rejected' ? 'field-locked' : ''}
+                    >
+                      {c.oemClaimOutcome === 'Settled' ? (
+                        <>
+                          <option value="">— Select Completed Settlement Method —</option>
+                          <option value="Replacement">Replacement (Physical Replacement Part/Unit Provided)</option>
+                          <option value="Credit Note">Credit Note (Financial Credit Note Issued by OEM)</option>
+                          <option value="Others">Others (Specify Alternative Settlement Method)</option>
+                        </>
+                      ) : c.oemClaimOutcome === 'Rejected' ? (
+                        <option value="">— N/A (Claim Rejected by OEM) —</option>
+                      ) : (
+                        <>
+                          <option value="">— Select Expected Settlement —</option>
+                          <option value="Replacement">Replacement</option>
+                          <option value="Credit Note">Credit Note</option>
+                          <option value="Others">Others</option>
+                        </>
+                      )}
+                    </select>
+                  </label>
+                  {c.oemClaimOutcome !== 'Rejected' && c.oemSettlementExpected === 'Others' && (
+                    <label className="form-field dynamic-remark-field dynamic-remark-inline" data-testid="oem-settlement-others-box">
+                      <span className="field-label dynamic-remark-label">
+                        <span>Settlement Details (Others)</span>
+                        <span className="dynamic-remark-badge badge-info">Others</span>
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={c.oemSettlementOtherDetails || ''}
+                        onChange={e => set('oemSettlementOtherDetails', e.target.value)}
+                        placeholder="Specify alternative OEM settlement method or details..."
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="form-field">
+                  <label className="form-field">
+                    <span className="field-label">
+                      Customer Response on Claim Status
+                      <span style={{ fontSize: '10px', color: '#1d4ed8', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px', marginLeft: '4px' }}>Input Team</span>
+                    </span>
+                    <select 
+                      value={c.vendorResponse} 
+                      onChange={e => handleVendorResponseChange(e.target.value as Response)}
+                      disabled={!canEditInput}
+                      className={!canEditInput ? 'field-locked' : ''}
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Approved">Approved</option>
+                      <option value="Reject">Reject</option>
+                    </select>
+                  </label>
+                  {(c.vendorResponse === 'Approved' || c.vendorResponse === 'Reject') && (
+                    <label className="form-field dynamic-remark-field dynamic-remark-inline" data-testid="vendor-response-remark-box">
+                      <span className="field-label dynamic-remark-label">
+                        <span>
+                          {c.vendorResponse === 'Reject' ? 'Reason for Rejection' : 'Approval Remark'}
+                        </span>
+                        <span className={`dynamic-remark-badge ${c.vendorResponse === 'Reject' ? 'badge-bad' : 'badge-ok'}`}>
+                          {c.vendorResponse}
                         </span>
                       </span>
-                    ) : c.oemClaimOutcome === 'Rejected' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Expected</span>
-                        <span style={{ fontSize: '10px', color: '#b91c1c', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          N/A (Rejected)
-                        </span>
-                      </span>
-                    ) : c.oemClaimOutcome === 'Partial' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>OEM Settlement Expected</span>
-                        <span style={{ fontSize: '10px', color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                          Accepted Items
-                        </span>
-                      </span>
-                    ) : (
-                      'OEM Settlement Expected'
-                    )}
-                  </span>
-                  <select 
-                    value={c.oemSettlementExpected} 
-                    onChange={e => handleSettlementChange(e.target.value as any)}
-                    disabled={c.oemClaimOutcome === 'Rejected'}
-                    className={c.oemClaimOutcome === 'Rejected' ? 'field-locked' : ''}
-                  >
-                    {c.oemClaimOutcome === 'Settled' ? (
-                      <>
-                        <option value="">— Select Completed Settlement Method —</option>
-                        <option value="Replacement">Replacement (Physical Replacement Part/Unit Provided)</option>
-                        <option value="Credit Note">Credit Note (Financial Credit Note Issued by OEM)</option>
-                      </>
-                    ) : c.oemClaimOutcome === 'Rejected' ? (
-                      <option value="">— N/A (Claim Rejected by OEM) —</option>
-                    ) : (
-                      <>
-                        <option value="">— Select Expected Settlement —</option>
-                        <option value="Replacement">Replacement</option>
-                        <option value="Credit Note">Credit Note</option>
-                      </>
-                    )}
-                  </select>
-                </label>
-
-                <label className="form-field">
-                  <span className="field-label">
-                    Customer Response on Claim Status
-                    <span style={{ fontSize: '10px', color: '#1d4ed8', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px', marginLeft: '4px' }}>Input Team</span>
-                  </span>
-                  <select 
-                    value={c.vendorResponse} 
-                    onChange={e => set('vendorResponse', e.target.value as any)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  >
-                    <option value="Pending">Pending</option>
-                    <option value="Approved">Approved</option>
-                    <option value="Reject">Reject</option>
-                  </select>
-                </label>
+                      <textarea
+                        rows={2}
+                        value={c.vendorResponseRemark ?? c.vendorResponseRemarks?.[c.vendorResponse] ?? ''}
+                        onChange={e => handleVendorResponseRemarkChange(e.target.value)}
+                        placeholder={
+                          c.vendorResponse === 'Reject'
+                            ? 'Explain why customer/claim status was rejected...'
+                            : 'Record customer approval confirmation or notes...'
+                        }
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
-
               {/* CHANGE 1 VISIBILITY: CLEAR SETTLEMENT METHOD BANNER WHEN SETTLED */}
               {c.oemClaimOutcome === 'Settled' && (
                 <div style={{ marginTop: '12px' }}>
@@ -1234,23 +1221,27 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                         <CheckCircle2 size={16} color="#16a34a" />
                         <span style={{ fontSize: '12px', color: '#166534', fontWeight: 500 }}>
                           OEM Settlement Method Recorded: <strong>{c.oemSettlementExpected}</strong>
+                          {c.oemSettlementExpected === 'Others' && c.oemSettlementOtherDetails ? ` — ${c.oemSettlementOtherDetails}` : ''}
                         </span>
                       </div>
                       <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 600, background: '#dcfce7', padding: '2px 8px', borderRadius: '10px' }}>
-                        {c.oemSettlementExpected === 'Credit Note' ? 'Financial Credit Note Received' : 'Physical Replacement Part Received'}
+                        {c.oemSettlementExpected === 'Credit Note'
+                          ? 'Financial Credit Note Received'
+                          : c.oemSettlementExpected === 'Others'
+                          ? 'Alternative Settlement Recorded'
+                          : 'Physical Replacement Part Received'}
                       </span>
                     </div>
                   ) : (
                     <div style={{ padding: '8px 12px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #fde68a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <AlertTriangle size={16} color="#d97706" />
                       <span style={{ fontSize: '12px', color: '#92400e' }}>
-                        Claim outcome is marked as <strong>Settled</strong>. Please select whether the OEM provided a <strong>Credit Note</strong> or a <strong>Replacement</strong>.
+                        Claim outcome is marked as <strong>Settled</strong>. Please select whether the OEM provided a <strong>Credit Note</strong>, <strong>Replacement</strong>, or <strong>Others</strong>.
                       </span>
                     </div>
                   )}
                 </div>
               )}
-
               {/* CHANGE 2: PARTIAL CLAIM OUTCOME — ACCEPTED AND REJECTED ITEMS */}
               {c.oemClaimOutcome === 'Partial' && (
                 <div 
@@ -1280,7 +1271,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                       Outcome: Partial
                     </span>
                   </div>
-
                   {/* Clearly Distinguishable 2-Column Sections for Accepted vs Rejected */}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                     {/* SECTION A: ACCEPTED ITEMS / PARTS */}
@@ -1353,7 +1343,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                         </div>
                       )}
                     </div>
-
                     {/* SECTION B: REJECTED ITEMS / PARTS */}
                     <div 
                       className="rejected-parts-section" 
@@ -1428,10 +1417,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               )}
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 7 — INTERIM SOURCING CONTROLS (SECTION 3 — STORE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'interim') && (
+  const renderInterimSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1457,7 +1445,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     <option value="C">Option C: Local Purchase / Procurement</option>
                   </select>
                 </label>
-
                 {/* 5.1 Branch Transfer Request No. with Branch Selection */}
                 <div className="form-field">
                   <span className="field-label">Branch Transfer Request No.</span>
@@ -1493,7 +1480,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 {/* 5.2 Local PO No. with Vendor Selection */}
                 <div className="form-field">
                   <span className="field-label">Local PO No. & Vendor</span>
@@ -1529,7 +1515,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 {/* 5.3 Local Purchase GRN & Display GRN Date */}
                 <div className="form-field">
                   <span className="field-label">Local Purchase GRN & Date</span>
@@ -1579,7 +1564,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     )}
                   </div>
                 </div>
-
                 <label className="form-field">
                   <span className="field-label">Temporary Local Purchase Cost (₹)</span>
                   <input 
@@ -1592,10 +1576,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* BLOCK 8 — MATERIAL MOVEMENT AND LOGISTICS (SECTION 3 — STORE TEAM ONLY) */}
-          {(activeTabSection === 'all' || activeTabSection === 'movement') && (
+  const renderMovementSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
@@ -1768,10 +1751,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* SECTION 4 — YELLOW SECTION: AUTOMATICALLY GENERATED FIELDS */}
-          {(activeTabSection === 'all' || activeTabSection === 'auto' || activeTabSection === 'movement') && (
+  const renderAutoFieldsSection = () => (
             <fieldset className="enterprise-fieldset auto-yellow-section">
               <legend>
                 <Sparkles size={16} /> Section 4 — Automatically Generated Fields (Excel Workflow)
@@ -1798,7 +1780,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived: Closed once customer receipt / part outward is confirmed
                   </div>
                 </div>
-
                 {/* 2. Organization Claim Status */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1814,7 +1795,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived: Closed once all 4 closure gates pass & formal note generated
                   </div>
                 </div>
-
                 {/* 3. Final Status (Auto) */}
                 <div className="auto-metric-card" style={{ gridColumn: 'span 2' }}>
                   <div className="auto-metric-label">
@@ -1836,7 +1816,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Derived from Vendor Response, Damaged Part Inward & Outward status
                   </div>
                 </div>
-
                 {/* 4. call to challan */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1850,7 +1829,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     Calculated: Days between Call Date ({c.callDate || 'N/A'}) & Challan Date ({c.challanDate || 'N/A'})
                   </div>
                 </div>
-
                 {/* 5. claim to challan Ageing */}
                 <div className="auto-metric-card">
                   <div className="auto-metric-label">
@@ -1866,10 +1844,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 9. FINANCE */}
-          {(activeTabSection === 'all' || activeTabSection === 'finance') && (
+  const renderFinanceSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend><DollarSign size={16} /> 9. FINANCE & RECEIVABLES</legend>
               <div className="form-grid-3">
@@ -1914,10 +1891,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 10. CAPA */}
-          {(activeTabSection === 'all' || activeTabSection === 'capa') && (
+  const renderCapaSection = () => (
             <fieldset className="enterprise-fieldset">
               <legend><HelpCircle size={16} /> 10. CAPA & ISO CLAUSE CONTROLS</legend>
               <div className="form-grid-3">
@@ -1927,7 +1903,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </label>
                 <label className="form-field">
                   <span className="field-label">CAPA Status</span>
-                  <select value={c.capaStatus} onChange={e => set('capaStatus', e.target.value as any)}>
+                  <select value={c.capaStatus} onChange={e => handleCapaStatusChange(e.target.value as any)}>
                     <option value="N/A">N/A</option>
                     <option value="Open">Open</option>
                     <option value="In Progress">In Progress</option>
@@ -1938,12 +1914,47 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   <span className="field-label">ISO Clause Ref.</span>
                   <input type="text" value={c.isoClauseRef} onChange={e => set('isoClauseRef', e.target.value)} placeholder="e.g. Cl. 8.7 / 10.2" />
                 </label>
+                {c.capaStatus !== 'N/A' && (
+                  <label className="form-field span-3 dynamic-remark-field" data-testid="capa-status-remark-box">
+                    <span className="field-label dynamic-remark-label">
+                      <span>
+                        {c.capaStatus === 'Closed'
+                          ? 'CAPA Closure & Verification Remark'
+                          : c.capaStatus === 'In Progress'
+                          ? 'CAPA Progress Remark'
+                          : 'CAPA Open / Action Remark'}
+                      </span>
+                      <span
+                        className={`dynamic-remark-badge ${
+                          c.capaStatus === 'Closed'
+                            ? 'badge-ok'
+                            : c.capaStatus === 'Open'
+                            ? 'badge-bad'
+                            : 'badge-w'
+                        }`}
+                      >
+                        {c.capaStatus}
+                      </span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={c.capaRemark ?? c.capaRemarks?.[c.capaStatus] ?? ''}
+                      onChange={e => handleCapaRemarkChange(e.target.value)}
+                      placeholder={
+                        c.capaStatus === 'Closed'
+                          ? 'Record CAPA closure confirmation and effectiveness verification details...'
+                          : c.capaStatus === 'In Progress'
+                          ? 'Record corrective action progress and interim containment notes...'
+                          : 'Explain nonconformity trigger and required corrective action...'
+                      }
+                    />
+                  </label>
+                )}
               </div>
             </fieldset>
-          )}
+  );
 
-          {/* 11. DOCUMENT VAULT */}
-          {(activeTabSection === 'all' || activeTabSection === 'vault') && (
+  const renderVaultSection = () => (
             <div className="drawer-section-group">
               <DocumentVault 
                 claim={c} 
@@ -1951,10 +1962,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 onAddDocument={handleAddVaultDocument} 
               />
             </div>
-          )}
+  );
 
-          {/* 12. AUDIT TRAIL (STRICTLY SEPARATED SYSTEM LOGS) */}
-          {(activeTabSection === 'all' || activeTabSection === 'audit') && (
+  const renderAuditSection = () => (
             <div className="audit-trail-container">
               <div className="section-title-bar">
                 <History size={16} />
@@ -1994,8 +2004,183 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </table>
               </div>
             </div>
-          )}
+  );
 
+
+  return (
+    <div className="overlay">
+      <aside className="enterprise-drawer">
+        {/* DRAWER HEADER */}
+        <header className="drawer-header">
+          <div className="header-meta">
+            <div className="title-row">
+              <span className="qms-tag">CONTROLLED CLAIM RECORD</span>
+              <StatusBadge status={c.source || 'MANUAL_PILOT'} type="info" />
+              <StatusBadge status={d.final === 'Closed' ? 'Closed' : d.status} type={d.final === 'Closed' ? 'ok' : 'w'} />
+              {c.approvalStatus === 'Approved' && (
+                <span className="status-badge-approved">✓ QA Approved</span>
+              )}
+            </div>
+            <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
+            <p className="claim-sub">
+              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in required call & component details below.'}
+            </p>
+          </div>
+          <div className="header-actions">
+            <button 
+              type="button" 
+              className="secondary-btn" 
+              onClick={() => {
+                const res = generateMilestonePdf('CLAIM_NOTE', c);
+                viewPdf(res.dataUrl);
+              }}
+              title="Preview Claims Application Sheet PDF"
+            >
+              <FileText size={16} />
+              <span>Claims Sheet</span>
+            </button>
+            {c.approvalStatus !== 'Approved' && (
+              <button 
+                type="button" 
+                className={`secondary-btn approve-btn ${!canApproveClaim ? 'btn-disabled' : ''}`} 
+                onClick={() => {
+                  if (canApproveClaim) handleApproveClaim();
+                  else alert('Insufficient Privileges: Claim Approval (claim:approve) permission required.');
+                }}
+                disabled={!canApproveClaim}
+                title={canApproveClaim ? "Authorize Technical & Warranty Approval" : "Claim Approval (claim:approve) permission required"}
+              >
+                {!canApproveClaim ? <Lock size={15} /> : <Award size={16} />}
+                <span>Approve Claim</span>
+              </button>
+            )}
+            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
+            <button type="button" className="primary-btn" onClick={save}>
+              <Save size={16} />
+              <span>Save Changes</span>
+            </button>
+            <button type="button" className="drawer-close-x" onClick={onClose}>×</button>
+          </div>
+        </header>
+
+        {/* TEAM PERMISSIONS WORKFLOW BANNER (CLAIM WORKFLOW SPEC) */}
+        <div className="drawer-team-banner">
+          <div className="drawer-team-banner-left">
+            <span>User: <strong>{currentUser.name}</strong></span>
+            <span>•</span>
+            <span>Workflow Team:</span>
+            <span className={`team-badge team-badge-${userTeam.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}>
+              {userTeam}
+            </span>
+          </div>
+          <div className="drawer-team-banner-right">
+            <span className={`team-indicator-tag ${canEditService ? 'team-badge-service' : 'readonly'}`} title="Section 1: Claim Information & Defect Details">
+              Sec 1: {canEditService ? '✓ Service (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className={`team-indicator-tag ${canEditInput ? 'team-badge-input' : 'readonly'}`} title="Section 2: Commercial & Invoice Numbers">
+              Sec 2: {canEditInput ? '✓ Input (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className={`team-indicator-tag ${canEditStore ? 'team-badge-store' : 'readonly'}`} title="Section 3: Stores, GRN & Movement">
+              Sec 3: {canEditStore ? '✓ Store (Edit)' : '🔒 Read-Only'}
+            </span>
+            <span className="team-indicator-tag team-badge-auto" title="Section 4: Auto-Generated Fields">
+              Sec 4: ⚡ Auto
+            </span>
+          </div>
+        </div>
+
+        {/* SECTION QUICK FILTER TABS */}
+        <div className="drawer-nav-bar">
+          <button 
+            type="button"
+            className={`drawer-nav-tab ${activeTabSection === 'all' ? 'active' : ''}`}
+            onClick={() => setActiveTabSection('all')}
+          >
+            All Sections
+          </button>
+          {sections.map(s => {
+            const Icon = s.icon;
+            return (
+              <button
+                type="button"
+                key={s.id}
+                className={`drawer-nav-tab ${activeTabSection === s.id ? 'active' : ''}`}
+                onClick={() => setActiveTabSection(s.id)}
+              >
+                <Icon size={14} />
+                <span>{s.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* DRAWER MAIN CONTENT */}
+        {/* DRAWER MAIN CONTENT */}
+        <main className="drawer-body">
+          {activeTabSection === "all" ? (
+            <div className="erp-layout-container">
+              {/* TIER 1: TOP SECTION — MAIN DOCUMENT & CLAIM INFORMATION (ERP TOP PANEL) */}
+              <section className="erp-main-info-section" aria-label="Claim Document Information">
+                <div className="erp-main-info-col-left">
+                  {renderClaimInfoSection()}
+                </div>
+                <div className="erp-main-info-col-right">
+                  {renderCustomerProductSection()}
+                  {renderCommercialInvoiceSection()}
+                </div>
+              </section>
+
+              {/* TIER 2: MIDDLE SECTION — PRODUCT & DEFECT DETAILS TABLE (ERP PRODUCT TABLE) */}
+              <section className="erp-products-section" aria-label="Itemized Defect Parts and Evidence">
+                {renderPartManagerSection()}
+              </section>
+
+              {/* TIER 3: BOTTOM SECTION — SUPPORTING WORKFLOW SECTIONS (ERP SIDE-BY-SIDE PANELS) */}
+              <section className="erp-supporting-grid" aria-label="Workflow and Supporting Sections">
+                <div className="erp-supporting-col-left">
+                  {renderOemSection()}
+                  {renderInterimSection()}
+                  {renderMovementSection()}
+                  {renderFinanceSection()}
+                  {renderCapaSection()}
+                </div>
+                <div className="erp-supporting-col-right">
+                  {renderClosureSection()}
+                  {renderAutoFieldsSection()}
+                  {renderLedgerSection()}
+                  {renderVaultSection()}
+                  {renderAuditSection()}
+                </div>
+              </section>
+            </div>
+          ) : (
+            <div className="single-section-view">
+              {activeTabSection === "info" && renderClaimInfoSection()}
+              {activeTabSection === "customer" && (
+                <>
+                  {renderCustomerProductSection()}
+                  {renderPartManagerSection()}
+                </>
+              )}
+              {activeTabSection === "parts" && renderPartManagerSection()}
+              {activeTabSection === "commercial" && renderCommercialInvoiceSection()}
+              {activeTabSection === "oem" && renderOemSection()}
+              {activeTabSection === "interim" && renderInterimSection()}
+              {activeTabSection === "movement" && (
+                <>
+                  {renderMovementSection()}
+                  {renderAutoFieldsSection()}
+                </>
+              )}
+              {activeTabSection === "auto" && renderAutoFieldsSection()}
+              {activeTabSection === "finance" && renderFinanceSection()}
+              {activeTabSection === "capa" && renderCapaSection()}
+              {activeTabSection === "closure" && renderClosureSection()}
+              {activeTabSection === "ledger" && renderLedgerSection()}
+              {activeTabSection === "vault" && renderVaultSection()}
+              {activeTabSection === "audit" && renderAuditSection()}
+            </div>
+          )}
         </main>
 
         {/* DRAWER FOOTER */}
