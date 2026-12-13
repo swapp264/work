@@ -1,5 +1,4 @@
 import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges } from './domain';
-import { demoClaims, demoCAPA, demoClaimEvents, demoClaimDocuments, demoClaimPartImages } from './seed';
 import { AppUser, generateInitialUsers, DEFAULT_ADMIN_USER } from './auth';
 
 export interface Repository {
@@ -45,8 +44,7 @@ export class MockRepository implements Repository {
   async claims(): Promise<Claim[]> {
     const x = get<Claim[]>('tsc.claims', []);
     if (!x.length) {
-      localStorage.setItem('tsc.claims', JSON.stringify(demoClaims));
-      return demoClaims;
+      return [];
     }
     // Ensure part images from tsc.claim_part_images are populated in parts
     const partImages = await this.getClaimPartImages('');
@@ -116,12 +114,7 @@ export class MockRepository implements Repository {
   }
 
   async capas(): Promise<CAPA[]> {
-    const x = get<CAPA[]>('tsc.capa', []);
-    if (!x.length) {
-      localStorage.setItem('tsc.capa', JSON.stringify(demoCAPA));
-      return demoCAPA;
-    }
-    return x;
+    return get<CAPA[]>('tsc.capa', []);
   }
 
   async saveCAPA(c: CAPA): Promise<void> {
@@ -219,16 +212,11 @@ export class MockRepository implements Repository {
 
   async getClaimEvents(claimId: string): Promise<ClaimEvent[]> {
     const all = get<ClaimEvent[]>('tsc.claim_events', []);
-    if (!all.length) {
-      localStorage.setItem('tsc.claim_events', JSON.stringify(demoClaimEvents));
-      return demoClaimEvents.filter(e => e.claimId === claimId);
-    }
     return all.filter(e => e.claimId === claimId);
   }
 
   async addClaimEvent(event: ClaimEvent): Promise<void> {
-    const all = get<ClaimEvent[]>('tsc.claim_events', []);
-    const list = !all.length ? [...demoClaimEvents] : all;
+    const list = get<ClaimEvent[]>('tsc.claim_events', []);
     const idx = list.findIndex(e => e.id === event.id);
     if (idx < 0) {
       list.push(event);
@@ -240,16 +228,11 @@ export class MockRepository implements Repository {
 
   async getClaimDocuments(claimId: string): Promise<ClaimDocument[]> {
     const all = get<ClaimDocument[]>('tsc.claim_documents', []);
-    if (!all.length) {
-      localStorage.setItem('tsc.claim_documents', JSON.stringify(demoClaimDocuments));
-      return demoClaimDocuments.filter(d => d.claimId === claimId);
-    }
     return all.filter(d => d.claimId === claimId);
   }
 
   async addClaimDocument(doc: ClaimDocument): Promise<void> {
-    const all = get<ClaimDocument[]>('tsc.claim_documents', []);
-    const list = !all.length ? [...demoClaimDocuments] : all;
+    const list = get<ClaimDocument[]>('tsc.claim_documents', []);
     const idx = list.findIndex(d => d.id === doc.id);
     if (idx < 0) {
       list.push(doc);
@@ -260,22 +243,19 @@ export class MockRepository implements Repository {
   }
 
   async getClaimDocument(documentId: string): Promise<ClaimDocument | null> {
-    const all = get<ClaimDocument[]>('tsc.claim_documents', []);
-    const list = !all.length ? demoClaimDocuments : all;
+    const list = get<ClaimDocument[]>('tsc.claim_documents', []);
     return list.find(d => d.id === documentId) || null;
   }
 
   // Part-wise Image Attachment Repository Methods
   async getClaimPartImages(claimId: string, partId?: string): Promise<ClaimPartImage[]> {
-    const all = get<ClaimPartImage[]>('tsc.claim_part_images', []);
-    const list = !all.length ? demoClaimPartImages : all;
+    const list = get<ClaimPartImage[]>('tsc.claim_part_images', []);
     if (!claimId) return list;
     return list.filter(img => img.claimId === claimId && (!partId || img.partId === partId));
   }
 
   async addClaimPartImage(image: ClaimPartImage): Promise<void> {
-    const all = get<ClaimPartImage[]>('tsc.claim_part_images', []);
-    const list = !all.length ? [...demoClaimPartImages] : all;
+    const list = get<ClaimPartImage[]>('tsc.claim_part_images', []);
     const idx = list.findIndex(img => img.id === image.id);
     if (idx < 0) {
       list.push(image);
@@ -324,8 +304,7 @@ export class MockRepository implements Repository {
   }
 
   async deleteClaimPartImage(imageId: string): Promise<void> {
-    const all = get<ClaimPartImage[]>('tsc.claim_part_images', []);
-    const list = !all.length ? [...demoClaimPartImages] : all;
+    const list = get<ClaimPartImage[]>('tsc.claim_part_images', []);
     const filtered = list.filter(img => img.id !== imageId);
     localStorage.setItem('tsc.claim_part_images', JSON.stringify(filtered));
 
@@ -358,8 +337,7 @@ export class MockRepository implements Repository {
   }
 
   async deleteClaimPartImagesByPart(claimId: string, partId: string): Promise<void> {
-    const all = get<ClaimPartImage[]>('tsc.claim_part_images', []);
-    const list = !all.length ? [...demoClaimPartImages] : all;
+    const list = get<ClaimPartImage[]>('tsc.claim_part_images', []);
     const filtered = list.filter(img => !(img.claimId === claimId && img.partId === partId));
     localStorage.setItem('tsc.claim_part_images', JSON.stringify(filtered));
 

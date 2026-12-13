@@ -5,12 +5,95 @@ import { AppUser, DEFAULT_ADMIN_USER, ROLE_DEFAULT_PERMISSIONS } from '../src/au
 import { AuthProvider } from '../src/AuthContext';
 import { CAPA, Claim, DEFAULT_CONFIG } from '../src/domain';
 import { MockRepository } from '../src/repository';
-import { demoCAPA, demoClaims } from '../src/seed';
 import { DashboardPage } from '../src/pages/DashboardPage';
 import { formatWelcomeHeading, getLocalTodayIsoDate, getMyTasksTillToday, isTaskAssignedToUser } from '../src/tasks';
 
 // Tell React 19 test environment that act() is supported
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+const makeClaim = (overrides: Partial<Claim>): Claim => ({
+  id: 'clm-fixture-1',
+  claimAgainst: 'Service call',
+  callNo: 'SC/MUM/26-27/001',
+  callDate: '2026-01-14',
+  claimDate: '2026-01-16',
+  claimNo: 'CLM-TSC-LDH-TY-25-26-001',
+  brand: 'Typical',
+  customerName: 'Anandco Sporting Corporation',
+  model: 'GC20606-1',
+  serialNo: '21070001',
+  partNo: 'OIL-TNK-01',
+  description: 'Oil Tank Assembly',
+  qty: 1,
+  importInvoiceNo: 'IMP-2025-0819',
+  importInvoiceDate: '2025-11-10',
+  turelTaxInvoiceNo: '',
+  turelTaxInvoiceDate: '',
+  installationDate: '',
+  category: 'Damaged in transit',
+  remark: '',
+  vendorResponse: 'Approved',
+  damagedPartInward: 'Y',
+  damagedPartGRNNo: '',
+  damagedPartGRNDate: '',
+  newPartAtHO: 'N',
+  hoGRNNo: '',
+  hoGRNDate: '',
+  claimChallanNo: '',
+  challanDate: '',
+  newPartAtBranch: 'N',
+  branchGRNNo: '',
+  branchGRNDate: '',
+  turelNewPartOutward: 'N',
+  customerReceiptDate: '',
+  oemClaimNo: 'OEM-TY-2425-001',
+  oemClaimDate: '2026-01-16',
+  oemSettlementExpected: 'Replacement',
+  oemClaimOutcome: 'Pending',
+  oemReplacementReceived: 'N',
+  creditNoteVerified: 'N',
+  inventoryAdjusted: 'N',
+  financeReceivableCleared: 'N',
+  localPurchaseExpenseSettled: 'Y',
+  interimOption: '',
+  branchTransferRequestNo: '',
+  localPO: '',
+  localPurchaseGRN: '',
+  temporaryLocalPurchaseCost: null,
+  oemCreditValue: null,
+  rootCauseBrief: '',
+  capaNo: '',
+  capaStatus: 'N/A',
+  isoClauseRef: 'Cl. 8.7',
+  createdAt: '2026-09-20T08:00:00Z',
+  updatedAt: '2026-09-20T08:00:00Z',
+  source: 'MANUAL_PILOT',
+  ...overrides
+});
+
+const demoClaims: Claim[] = [
+  makeClaim({ id: 'claim-fixture-001', claimNo: 'CLM-TSC-LDH-TY-25-26-001' }),
+  makeClaim({ id: 'claim-fixture-002', claimNo: 'CLM-TSC-KAN-TY-25-26-001', customerName: 'Super House Limited' })
+];
+
+const demoCAPA: CAPA[] = [
+  {
+    id: 'capa-fixture-001',
+    capaNo: 'CAPA-001',
+    sourceClaimNo: 'CLM-TSC-LDH-TY-25-26-001',
+    dateRaised: '2026-01-20',
+    nonconformityDescription: 'Oil Tank damaged in transit',
+    rootCause5Why: 'No packing checklist',
+    correctiveAction: 'Develop packing checklist',
+    actionOwner: 'QMS Manager',
+    targetDate: '2026-02-28',
+    completionDate: '2026-02-20',
+    effectivenessCheckDate: '2026-03-20',
+    effectivenessVerified: 'Y',
+    status: 'Closed',
+    isoClause: 'Cl. 8.7 / 10.2'
+  }
+];
 
 describe('Dashboard Welcome Heading & My Tasks till Today', () => {
   const userA: AppUser = {
@@ -300,6 +383,18 @@ describe('Dashboard Welcome Heading & My Tasks till Today', () => {
         taskRow?.click();
       });
       expect(selectedId).toBe(demoClaims[1].id);
+    });
+
+    it('starts with 0 claims and 0 dependent records after repository reset', async () => {
+      await repo.saveClaim(demoClaims[0]);
+      expect(await repo.claims()).toHaveLength(1);
+
+      await repo.reset();
+      expect(await repo.claims()).toEqual([]);
+      expect(await repo.capas()).toEqual([]);
+      expect(await repo.getClaimEvents(demoClaims[0].id)).toEqual([]);
+      expect(await repo.getClaimDocuments(demoClaims[0].id)).toEqual([]);
+      expect(await repo.getClaimPartImages('')).toEqual([]);
     });
   });
 });

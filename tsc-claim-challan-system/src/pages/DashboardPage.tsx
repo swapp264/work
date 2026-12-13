@@ -34,9 +34,9 @@ export function DashboardPage({ claims, capas, config, onFilterSelect, onSelectC
   // Calculate actual QMS metrics
   const totalOemClaims = rows.filter(x => x.c.oemClaimNo).length;
   const settledOemClaims = rows.filter(x => x.c.oemClaimOutcome === 'Settled').length;
-  const recoveryRate = totalOemClaims ? ((settledOemClaims / totalOemClaims) * 100).toFixed(1) : '85.0';
+  const recoveryRate = totalOemClaims ? ((settledOemClaims / totalOemClaims) * 100).toFixed(1) : '0.0';
   const breachRate = metrics.total ? ((metrics.breach / metrics.total) * 100).toFixed(1) : '0.0';
-  const approvalRate = metrics.total ? (((metrics.total - metrics.breach) / metrics.total) * 100).toFixed(1) : '92.0';
+  const approvalRate = metrics.total ? (((metrics.total - metrics.breach) / metrics.total) * 100).toFixed(1) : '0.0';
 
   const kpiCards = [
     { title: 'Total Claims', val: metrics.total, filterKey: 'all', icon: FileText, color: 'blue' },

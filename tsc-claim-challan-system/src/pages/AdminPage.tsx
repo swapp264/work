@@ -80,11 +80,11 @@ export function AdminPage({ onResetData, initialSection = 'users' }: AdminPagePr
           </div>
 
           <div className="admin-danger-zone">
-            <h4>Reset Seed & Local State</h4>
-            <p>Restores original seed claims, CAPA records, default QMS SLA target settings, and the 155+ staff user directory.</p>
+            <h4>Clear All Claims &amp; Reset Local State</h4>
+            <p>Clears all stored claims, CAPA records, claim ledger events, uploaded documents, sequence counters, and reloads the workspace with 0 claims (preserving default SLA targets and staff directory).</p>
             <button className="danger-btn" onClick={onResetData}>
               <RefreshCw size={16} />
-              <span>Reset Demo Data & Reload System</span>
+              <span>Clear All Claims &amp; Reset System</span>
             </button>
           </div>
         </div>
