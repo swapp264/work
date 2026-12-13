@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Claim } from '../domain';
+import { Claim, derived } from '../domain';
+import { DEFAULT_CONFIG } from '../domain';
 import { Search, Bell, User, Plus, ShieldCheck, CheckCircle2, ChevronRight, FileText, Lock } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 
@@ -30,11 +31,41 @@ export function Header({
 
   const canCreateClaim = hasPermission('claim:create');
 
-  const notifications = [
-    { id: '1', title: 'OEM Claim Pending', desc: 'CLM-TSC-KAN-TY-25-26-001 awaiting OEM response', time: '10m ago', urgent: true },
-    { id: '2', title: 'CAPA Effectiveness Due', desc: 'CAPA-002 target review date approaching', time: '1h ago', urgent: false },
-    { id: '3', title: '4/4 Gates Passed', desc: 'CLM-TSC-LDH-TY-25-26-001 ready for final closure', time: '2h ago', urgent: false }
-  ];
+  const notifications = claims.flatMap(c => {
+    const items: { id: string; claim: Claim; title: string; desc: string; time: string; urgent: boolean }[] = [];
+    const d = derived(c, DEFAULT_CONFIG);
+    if (c.oemClaimOutcome === 'Pending' && c.oemClaimNo) {
+      items.push({
+        id: `${c.id}-oem`,
+        claim: c,
+        title: 'OEM Claim Pending',
+        desc: `${c.claimNo} awaiting OEM response (${c.oemClaimNo})`,
+        time: c.oemClaimDate || c.claimDate || 'Active',
+        urgent: true
+      });
+    }
+    if (d.eligible && !c.closingNoteNo) {
+      items.push({
+        id: `${c.id}-close`,
+        claim: c,
+        title: '4/4 Gates Passed',
+        desc: `${c.claimNo} ready for final closing note`,
+        time: 'Closure Eligible',
+        urgent: false
+      });
+    }
+    if (d.sla === true) {
+      items.push({
+        id: `${c.id}-sla`,
+        claim: c,
+        title: 'SLA Breached',
+        desc: `${c.claimNo} exceeded target turnaround`,
+        time: 'Action Needed',
+        urgent: true
+      });
+    }
+    return items;
+  }).slice(0, 8);
 
   // Filter matching claims for autocomplete dropdown
   const query = searchQuery.trim().toLowerCase();
@@ -194,16 +225,33 @@ export function Header({
                 <span className="popover-count">{notifications.length} new</span>
               </div>
               <div className="popover-body">
-                {notifications.map(n => (
-                  <div key={n.id} className={`notification-item ${n.urgent ? 'urgent' : ''}`}>
-                    <div className="notif-bullet" />
+                {notifications.length === 0 ? (
+                  <div className="notification-item">
                     <div>
-                      <strong className="notif-title">{n.title}</strong>
-                      <p className="notif-desc">{n.desc}</p>
-                      <small className="notif-time">{n.time}</small>
+                      <strong className="notif-title">No active alerts</strong>
+                      <p className="notif-desc">Notifications appear when claims require OEM follow-up, SLA attention, or closure.</p>
                     </div>
                   </div>
-                ))}
+                ) : (
+                  notifications.map(n => (
+                    <div
+                      key={n.id}
+                      className={`notification-item ${n.urgent ? 'urgent' : ''}`}
+                      style={{ cursor: onSelectClaim ? 'pointer' : 'default' }}
+                      onClick={() => {
+                        setShowNotifications(false);
+                        if (onSelectClaim) onSelectClaim(n.claim);
+                      }}
+                    >
+                      <div className="notif-bullet" />
+                      <div>
+                        <strong className="notif-title">{n.title}</strong>
+                        <p className="notif-desc">{n.desc}</p>
+                        <small className="notif-time">{n.time}</small>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}
