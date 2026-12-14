@@ -1,4 +1,4 @@
-import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges } from './domain';
+import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges, buildAutomatedStatusHistoryEntry } from './domain';
 import { AppUser, generateInitialUsers, DEFAULT_ADMIN_USER } from './auth';
 
 export interface Repository {
@@ -88,6 +88,14 @@ export class MockRepository implements Repository {
       claimToSave = {
         ...claimToSave,
         ...auto
+      };
+    }
+
+    const statusHistoryLog = buildAutomatedStatusHistoryEntry(existing, claimToSave, currentUser);
+    if (statusHistoryLog) {
+      claimToSave = {
+        ...claimToSave,
+        auditLogs: [statusHistoryLog, ...(claimToSave.auditLogs || [])]
       };
     }
 

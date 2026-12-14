@@ -439,21 +439,43 @@ export function computeAutoFields(
   );
   const orgClaimStatusAuto: 'Open' | 'Closed' = isOrgClosed ? 'Closed' : 'Open';
 
-  // 3. Final Status (Auto)
+  // 3. Final Status (Auto) — Evaluated strictly in 10-rule priority order
+  const approval = c.vendorResponse;
+  const damagedInwardYes = c.damagedPartInward === 'Y';
+  const hoInwardYes = c.newPartAtHO === 'Y';
+  const branchInwardYes = c.newPartAtBranch === 'Y';
+  const dispatchedYes = c.turelNewPartOutward === 'Y';
+
   let finalStatusAuto = 'Claim Under Process';
-  if (c.vendorResponse === 'Approved') {
-    if (c.damagedPartInward !== 'Y') {
-      finalStatusAuto = 'Approved - Awaiting Damaged Part Inward';
-    } else if (c.turelNewPartOutward !== 'Y' || !hasReceived) {
-      finalStatusAuto = 'Approved - Awaiting Part Dispatch to Customer';
-    } else if (isOrgClosed) {
-      finalStatusAuto = 'Approved - Claim Settled';
-    } else {
-      finalStatusAuto = 'Approved - Awaiting Part Dispatch to Customer';
-    }
-  } else if (c.vendorResponse === 'Reject' || c.oemClaimOutcome === 'Rejected') {
-    finalStatusAuto = 'Claim Rejected';
+  if (approval === 'Reject') {
+    // Priority 1: Claim Approval Status = Reject
+    finalStatusAuto = 'Claim Rejected & Closed';
+  } else if (approval === 'Pending' && serviceCallStatusAuto === 'Closed') {
+    // Priority 2: Claim Approval Status = Pending AND Service Status = Closed
+    finalStatusAuto = 'Claim Pending but Service Closed';
+  } else if (approval === 'Pending') {
+    // Priority 3: Claim Approval Status = Pending
+    finalStatusAuto = 'Claim Pending Approval';
+  } else if (approval === 'Approved' && !damagedInwardYes) {
+    // Priority 4: Claim Approval Status = Approved AND Damaged Part Inward = No
+    finalStatusAuto = 'Approved - Awaiting Damaged Part Inward';
+  } else if (approval === 'Approved' && damagedInwardYes && !hoInwardYes) {
+    // Priority 5: Damaged Part Inward = Yes AND New Part Received at HO = No
+    finalStatusAuto = 'Approved - Awaiting New Part at HO';
+  } else if (approval === 'Approved' && damagedInwardYes && hoInwardYes && !branchInwardYes) {
+    // Priority 6: New Part Received at HO = Yes AND New Part Received at Branch = No
+    finalStatusAuto = 'Approved - Awaiting New Part at Branch';
+  } else if (approval === 'Approved' && damagedInwardYes && hoInwardYes && branchInwardYes && !dispatchedYes) {
+    // Priority 7: New Part Received at Branch = Yes AND Part Dispatched to Customer = No
+    finalStatusAuto = 'Approved - Awaiting Part Dispatch to Customer';
+  } else if (serviceCallStatusAuto === 'Closed' && orgClaimStatusAuto === 'Open') {
+    // Priority 8: Service Status = Closed AND Claim Status = Open
+    finalStatusAuto = 'Service Closed but Claim Approval Pending';
+  } else if (serviceCallStatusAuto === 'Closed' && orgClaimStatusAuto === 'Closed') {
+    // Priority 9: Service Status = Closed AND Claim Status = Closed
+    finalStatusAuto = 'Claim Completed & Closed';
   } else {
+    // Priority 10: Fallback
     finalStatusAuto = 'Claim Under Process';
   }
 
@@ -1135,5 +1157,51 @@ export function applyCapaRemarkChange(prev: Claim, text: string): Claim {
       ...(prev.capaRemarks || {}),
       [prev.capaStatus]: text
     }
+  };
+}
+
+const STATUS_TRIGGER_LABELS: { key: keyof Claim; label: string }[] = [
+  { key: 'vendorResponse', label: 'OEM response' },
+  { key: 'damagedPartInward', label: 'Damaged Part Inward' },
+  { key: 'newPartAtHO', label: 'New Part at HO' },
+  { key: 'newPartAtBranch', label: 'New Part at Branch' },
+  { key: 'turelNewPartOutward', label: 'Part Dispatched to Customer' },
+  { key: 'customerReceiptDate', label: 'Customer Receipt Date' },
+  { key: 'closingNoteNo', label: 'Closing Note' },
+  { key: 'oemClaimOutcome', label: 'OEM Claim Outcome' },
+  { key: 'financeReceivableCleared', label: 'Finance Cleared' }
+];
+
+export function buildAutomatedStatusHistoryEntry(
+  previousClaim: Claim | null,
+  nextClaim: Claim,
+  user?: AppUser | null
+): AuditLog | null {
+  const prevStatus = previousClaim
+    ? (previousClaim.finalStatusAuto || computeAutoFields(previousClaim).finalStatusAuto)
+    : null;
+  const nextStatus = nextClaim.finalStatusAuto || computeAutoFields(nextClaim).finalStatusAuto;
+
+  if (prevStatus !== null && prevStatus === nextStatus) {
+    return null;
+  }
+
+  const changedTriggers = previousClaim
+    ? STATUS_TRIGGER_LABELS
+        .filter(({ key }) => (previousClaim[key] || '') !== (nextClaim[key] || ''))
+        .map(({ label }) => label)
+    : [];
+
+  const triggerSuffix = changedTriggers.length > 0
+    ? ` (${changedTriggers.join(', ')})`
+    : '';
+
+  return {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    user: user ? `${user.name} (${user.role})` : 'System',
+    action: `Automated Claim Status Changed${triggerSuffix}`,
+    previousValue: prevStatus ?? 'New Claim',
+    newValue: nextStatus
   };
 }

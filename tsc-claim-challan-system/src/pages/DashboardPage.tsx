@@ -233,7 +233,7 @@ export function DashboardPage({ claims, capas, config, onFilterSelect, onSelectC
                   <div className="blocker-left">
                     <span className="claim-code">{x.c.claimNo}</span>
                     <span className="claim-customer">{x.c.customerName} · {x.c.partNo}</span>
-                    <span className="claim-status-sub">Status: {x.d.status}</span>
+                    <span className="claim-status-sub">Status: {x.d.finalStatusAuto}</span>
                   </div>
                   <div className="blocker-right">
                     <span className="blocker-count-badge">

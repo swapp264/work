@@ -428,6 +428,8 @@ describe('Team-Wise Input Permissions & Automatic Field Derivations (Excel Workf
         challanDate: '2026-02-07',
         vendorResponse: 'Approved',
         damagedPartInward: 'Y',
+        newPartAtHO: 'Y',
+        newPartAtBranch: 'Y',
         turelNewPartOutward: 'N',
         customerReceiptDate: '2026-02-07'
       };
@@ -473,18 +475,18 @@ describe('Team-Wise Input Permissions & Automatic Field Derivations (Excel Workf
       const auto = computeAutoFields(pendingData);
       expect(auto.callToChallanDays).toBe(0);
       expect(auto.claimToChallanAgeing).toBe(0);
-      expect(auto.finalStatusAuto).toBe('Claim Under Process');
+      expect(auto.finalStatusAuto).toBe('Claim Pending Approval');
       expect(auto.serviceCallStatusAuto).toBe('Open');
       expect(auto.orgClaimStatusAuto).toBe('Open');
     });
 
-    it('derives Claim Rejected when vendor response is Reject', () => {
+    it('derives Claim Rejected & Closed when vendor response is Reject', () => {
       const rejectedData: Partial<Claim> = {
         vendorResponse: 'Reject'
       };
 
       const auto = computeAutoFields(rejectedData);
-      expect(auto.finalStatusAuto).toBe('Claim Rejected');
+      expect(auto.finalStatusAuto).toBe('Claim Rejected & Closed');
     });
 
     it('derives Organization Claim Status as Closed when closingNoteNo is issued', () => {
@@ -533,6 +535,8 @@ describe('Team-Wise Input Permissions & Automatic Field Derivations (Excel Workf
         ...current,
         claimChallanNo: 'NEW-CHALLAN-9999',
         challanDate: '2026-02-07',
+        newPartAtHO: 'Y',
+        newPartAtBranch: 'Y',
         turelNewPartOutward: 'Y'
       };
       await repo.saveClaim(storeEdit, storeUser);
@@ -542,7 +546,7 @@ describe('Team-Wise Input Permissions & Automatic Field Derivations (Excel Workf
       expect(finalSaved.customerName).toBe('Updated Customer Pvt Ltd');
       expect(finalSaved.importInvoiceNo).toBe('NEW-INVOICE-2026');
       expect(finalSaved.claimChallanNo).toBe('NEW-CHALLAN-9999');
-      expect(finalSaved.finalStatusAuto).toBe('Approved - Awaiting Part Dispatch to Customer');
+      expect(finalSaved.finalStatusAuto).toBe('Service Closed but Claim Approval Pending');
       expect(finalSaved.callToChallanDays).toBe(145);
     });
   });
