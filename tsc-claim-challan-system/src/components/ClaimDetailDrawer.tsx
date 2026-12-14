@@ -614,8 +614,8 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       user: `${currentUser.name} (${currentUser.role})`,
       action: 'Claim Data Updated & Validated',
-      previousValue: 'Previous State',
-      newValue: `Status: ${d.status}, Gates Passed: ${Object.values(d.g).filter(Boolean).length}/4`
+      previousValue: originalClaim?.finalStatusAuto || 'Previous State',
+      newValue: `Status: ${claimToSave.finalStatusAuto || d.finalStatusAuto}, Gates Passed: ${Object.values(d.g).filter(Boolean).length}/4`
     };
 
     if (claimToSave.claimNo) {
@@ -670,7 +670,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 claim={c} 
                 events={events} 
                 documents={documents} 
-                currentStatus={d.status} 
+                currentStatus={d.finalStatusAuto} 
                 isClosed={d.final === 'Closed'} 
               />
             </div>
@@ -900,7 +900,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.customerName && <small className="field-error">{err.customerName}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Machine Model</span>
+                  <span className="field-label">Machine Part no.</span>
                   <input 
                     type="text" 
                     value={c.model} 
@@ -923,7 +923,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.serialNo && <small className="field-error">{err.serialNo}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Part No. <strong className="req">*</strong></span>
+                  <span className="field-label">Part name / description <strong className="req">*</strong></span>
                   <input 
                     type="text" 
                     value={c.partNo} 
@@ -1172,7 +1172,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 <div className="form-field">
                   <label className="form-field">
                     <span className="field-label">
-                      Customer Response on Claim Status
+                      OEM response
                       <span style={{ fontSize: '10px', color: '#1d4ed8', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px', marginLeft: '4px' }}>Input Team</span>
                     </span>
                     <select 
@@ -1813,7 +1813,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     {d.finalStatusAuto}
                   </div>
                   <div className="auto-metric-formula">
-                    Derived from Vendor Response, Damaged Part Inward & Outward status
+                    Derived from OEM response, Damaged Part Inward, HO/Branch Receipt, Outward Dispatch, Service Status &amp; Claim Status
                   </div>
                 </div>
                 {/* 4. call to challan */}
@@ -2016,7 +2016,16 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
             <div className="title-row">
               <span className="qms-tag">CONTROLLED CLAIM RECORD</span>
               <StatusBadge status={c.source || 'MANUAL_PILOT'} type="info" />
-              <StatusBadge status={d.final === 'Closed' ? 'Closed' : d.status} type={d.final === 'Closed' ? 'ok' : 'w'} />
+              <StatusBadge
+                status={d.finalStatusAuto}
+                type={
+                  d.finalStatusAuto.includes('Rejected')
+                    ? 'bad'
+                    : d.finalStatusAuto.includes('Completed') || d.final === 'Closed'
+                    ? 'ok'
+                    : 'w'
+                }
+              />
               {c.approvalStatus === 'Approved' && (
                 <span className="status-badge-approved">✓ QA Approved</span>
               )}

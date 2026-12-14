@@ -52,7 +52,7 @@ export function ReportsPage({ claims, capas, config }: ReportsPageProps) {
       action: () => exportToCSV('TSC_Open_Claims_Blockers', rows.filter(x => x.d.final === 'Open').map(x => ({
         ClaimNo: x.c.claimNo,
         Customer: x.c.customerName,
-        Status: x.d.status,
+        Status: x.d.finalStatusAuto,
         PendingBlockers: x.d.b.join('; ')
       })))
     },
