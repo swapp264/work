@@ -28,7 +28,8 @@ const blankClaim = (performedByUser?: string, performedByRole?: string, userBran
   const fy = getFinancialYear();
   return {
     id: crypto.randomUUID(),
-    claimAgainst: 'Service call',
+    claimAgainst: 'Service Call',
+    claimAgainstOtherDetails: '',
     callNo: '',
     callDate: new Date().toISOString().substring(0, 10),
     claimDate: new Date().toISOString().substring(0, 10),
@@ -50,9 +51,16 @@ const blankClaim = (performedByUser?: string, performedByRole?: string, userBran
       description: '',
       qty: 1,
       remarks: '',
+      technicalDetails: '',
       images: []
     }
   ],
+  partImportInvoiceNo: '',
+  partImportInvoiceDate: '',
+  partTurelTaxInvoiceNo: '',
+  partTurelTaxInvoiceDate: '',
+  machineInvoiceRemarks: '',
+  partInvoiceRemarks: '',
   importInvoiceNo: '',
   importInvoiceDate: '',
   turelTaxInvoiceNo: '',
@@ -96,6 +104,9 @@ const blankClaim = (performedByUser?: string, performedByRole?: string, userBran
   capaNo: '',
   capaStatus: 'N/A',
   isoClauseRef: 'Cl. 8.7',
+  serviceInchargeApproval: { status: 'Pending' },
+  importExportApproval: { status: 'Pending' },
+  approvalHistory: [],
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
   source: 'MANUAL_PILOT',

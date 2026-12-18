@@ -812,27 +812,33 @@ export function generateMilestonePdf(
 
   switch (docType) {
     case 'APPROVAL_NOTE': {
-      docTitle = 'Technical / QA Approval Voucher';
-      docSub = 'Warranty Legitimacy & Engineering Disposition Certificate';
+      const l1By = claim.serviceInchargeApproval?.actionBy || claim.approvedBy;
+      const l1Date = claim.serviceInchargeApproval?.actionAt?.substring(0, 10) || claim.approvedDate;
+      const l1Remarks = claim.serviceInchargeApproval?.remarks || claim.approvalRemarks;
+      const l2By = claim.importExportApproval?.actionBy;
+      const l2Status = claim.importExportApproval?.status || 'Pending';
+
+      docTitle = 'Two-Level Claim Approval Voucher';
+      docSub = 'Warranty Legitimacy & Sequential Approval Certificate';
       docNo = `APV-${claim.claimNo.substring(claim.claimNo.length - 7)}`;
       fileName = `Approval_${claim.claimNo}.pdf`;
-      drawHeader(doc, docTitle, docSub, docNo, claim.approvedDate || today);
+      drawHeader(doc, docTitle, docSub, docNo, l1Date || today);
 
       let y = 56;
       drawSectionHeader(doc, y, '1. Claim Identification');
       y = drawKeyValueTable(doc, y + 6, [
         ['Claim No.', claim.claimNo, 'Claim Date', claim.claimDate || today],
-        ['Customer Name', claim.customerName, 'Machine Model', claim.model || '—'],
-        ['Defective Part No.', claim.partNo, 'Part Description', claim.description || '—'],
+        ['Customer Name', claim.customerName, 'Machine Part no.', claim.model || '—'],
+        ['Part name / description', claim.partNo, 'Claim Against', claim.claimAgainst || '—'],
         ['Serial No.', claim.serialNo, 'Claim Category', claim.category]
       ]);
 
       y += 6;
-      drawSectionHeader(doc, y, '2. Technical Evaluation & Legitimacy Review');
+      drawSectionHeader(doc, y, '2. Two-Level Sequential Approval Details');
       y = drawKeyValueTable(doc, y + 6, [
-        ['Warranty Legitimacy', 'VERIFIED VALID', 'Coverage Status', 'Under Warranty'],
-        ['Approved By', claim.approvedBy || event?.performedBy || 'Swapnil (Service Head)', 'Approval Date', claim.approvedDate || today],
-        ['Approval Decision', 'APPROVED', 'Authorization', 'Proceed with OEM Warranty Filing']
+        ['Level 1 (Service In-charge)', claim.serviceInchargeApproval?.status || claim.approvalStatus || 'Approved', 'Level 1 Approved By', l1By || event?.performedBy || 'Service In-charge'],
+        ['Level 1 Date', l1Date || today, 'Level 2 (Import & Export)', l2Status],
+        ['Level 2 Approved By', l2By || 'Pending Level 2 Review', 'Authorization', 'Proceed with Claim Processing']
       ]);
 
       y += 6;
@@ -844,13 +850,13 @@ export function generateMilestonePdf(
       doc.setFontSize(8);
       doc.setTextColor(...COLOR_TEXT);
       doc.text(
-        claim.approvalRemarks || 'The technical report and operating conditions confirm manufacturing defect. Authorized for immediate OEM warranty filing and parallel interim customer sourcing in accordance with procedure TSC-QMS-SVC-007.',
+        l1Remarks || 'Technical & warranty evaluation verified. Authorized per two-level sequential approval workflow (TSC-QMS-SVC-007).',
         18,
         y + 12,
         { maxWidth: 174 }
       );
 
-      drawSignatureBlock(doc, 250, 'Evaluated By (Technical Lead)', 'Approved By (Head of Service)');
+      drawSignatureBlock(doc, 250, 'Level 1 (Service In-charge)', 'Level 2 (Import & Export In-charge)');
       break;
     }
 

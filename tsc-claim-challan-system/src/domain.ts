@@ -3,8 +3,64 @@ import {
   canEditServiceSection, 
   canEditInputSection, 
   canEditStoreSection, 
+  canApproveServiceIncharge,
+  canApproveImportExportIncharge,
   getUserTeam 
 } from './auth';
+
+export const CLAIM_AGAINST_OPTIONS = [
+  'Installation Call',
+  'Service Call',
+  'Invoice No.',
+  'Challan No.',
+  'Other'
+] as const;
+
+export type ClaimAgainstOption = typeof CLAIM_AGAINST_OPTIONS[number];
+
+export function normalizeClaimAgainstOption(value?: string): ClaimAgainstOption {
+  const v = (value || '').trim().toLowerCase();
+  if (!v) return 'Service Call';
+  if (v === 'installation call') return 'Installation Call';
+  if (v === 'service call') return 'Service Call';
+  if (v === 'invoice no.' || v === 'invoice no') return 'Invoice No.';
+  if (v === 'challan no.' || v === 'challan no') return 'Challan No.';
+  return 'Other';
+}
+
+export type ApprovalDecision = 'Pending' | 'Approved' | 'Rejected';
+
+export interface ApprovalLevelRecord {
+  status: ApprovalDecision;
+  actionBy?: string;
+  actionByRole?: string;
+  actionByEmployeeId?: string;
+  actionAt?: string;
+  remarks?: string;
+}
+
+export interface ApprovalHistoryEntry {
+  id: string;
+  level: 1 | 2;
+  levelName: 'Service In-charge' | 'Import & Export In-charge';
+  action: 'Approved' | 'Rejected';
+  previousStatus: ApprovalDecision;
+  newStatus: ApprovalDecision;
+  performedBy: string;
+  performedByRole: string;
+  performedByEmployeeId?: string;
+  timestamp: string;
+  remarks?: string;
+}
+
+export interface ClaimLabelImage {
+  id: string;
+  fileName: string;
+  fileUrl: string;
+  fileSize?: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
 
 export type YN = 'Y' | 'N';
 export type Outcome = 'Pending' | 'Settled' | 'Rejected' | 'Partial';
@@ -63,7 +119,10 @@ export type ClaimDocumentType =
   | 'FINANCE_NOTE'
   | 'CAPA_EVIDENCE'
   | 'CLOSING_NOTE'
-  | 'PART_IMAGE';
+  | 'PART_IMAGE'
+  | 'MACHINE_LABEL_IMAGE'
+  | 'MACHINE_INVOICE'
+  | 'PART_INVOICE';
 
 export interface ClaimPartImage {
   id: string;
@@ -87,6 +146,7 @@ export interface ClaimPart {
   description: string;
   qty: number;
   remarks?: string;
+  technicalDetails?: string;
   images?: ClaimPartImage[];
   oemDecision?: 'Accepted' | 'Rejected' | 'Pending';
 }
@@ -132,6 +192,7 @@ export interface DocumentItem {
 export interface Claim {
   id: string;
   claimAgainst: string;
+  claimAgainstOtherDetails?: string;
   callNo: string;
   callDate: string;
   claimDate: string;
@@ -145,12 +206,19 @@ export interface Claim {
   partNo: string;
   description: string;
   qty: number;
+  machineLabelImage?: ClaimLabelImage;
   parts?: ClaimPart[];
   importInvoiceNo: string;
   importInvoiceDate: string;
   turelTaxInvoiceNo: string;
   turelTaxInvoiceDate: string;
   installationDate: string;
+  machineInvoiceRemarks?: string;
+  partImportInvoiceNo?: string;
+  partImportInvoiceDate?: string;
+  partTurelTaxInvoiceNo?: string;
+  partTurelTaxInvoiceDate?: string;
+  partInvoiceRemarks?: string;
   category: Category;
   remark: string;
   vendorResponse: Response;
@@ -209,6 +277,10 @@ export interface Claim {
   approvedBy?: string;
   approvedDate?: string;
   approvalRemarks?: string;
+  // Sequential 2-Level Approval Workflow (Section 3)
+  serviceInchargeApproval?: ApprovalLevelRecord;
+  importExportApproval?: ApprovalLevelRecord;
+  approvalHistory?: ApprovalHistoryEntry[];
   deliveryNoteNo?: string;
   deliveryNoteDate?: string;
   closingNoteNo?: string;
@@ -346,6 +418,7 @@ export function blockers(c: Claim) {
 // Section 1 — Service Team Only (Green / Pale Olive in Excel)
 export const SERVICE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'claimAgainst',
+  'claimAgainstOtherDetails',
   'callNo',
   'callDate',
   'claimDate',
@@ -359,6 +432,7 @@ export const SERVICE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'partNo',
   'description',
   'qty',
+  'machineLabelImage',
   'parts',
   'category',
   'remark',
@@ -375,6 +449,12 @@ export const INPUT_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'turelTaxInvoiceNo',
   'turelTaxInvoiceDate',
   'installationDate',
+  'machineInvoiceRemarks',
+  'partImportInvoiceNo',
+  'partImportInvoiceDate',
+  'partTurelTaxInvoiceNo',
+  'partTurelTaxInvoiceDate',
+  'partInvoiceRemarks',
   'vendorResponse',
   'vendorResponseRemark',
   'vendorResponseRemarks'
@@ -537,6 +617,21 @@ export function validateTeamFieldChanges(
         sanitized
       };
     }
+    const initL1 = getEffectiveApprovalState(incoming).level1;
+    if (incoming.serviceInchargeApproval?.status && incoming.serviceInchargeApproval.status !== 'Pending' && !canApproveServiceIncharge(user)) {
+      return {
+        allowed: false,
+        violations: [`Unauthorized Level 1 approval modification by '${user.name}' (${user.role}). Service In-charge authorization required.`],
+        sanitized: { ...sanitized, serviceInchargeApproval: { status: 'Pending' } }
+      };
+    }
+    if (incoming.importExportApproval?.status && incoming.importExportApproval.status !== 'Pending' && initL1.status !== 'Approved') {
+      return {
+        allowed: false,
+        violations: [`Sequential Approval Violation: Level 1 (Service In-charge) approval is mandatory before Import & Export In-charge can process or approve.`],
+        sanitized: { ...sanitized, importExportApproval: { status: 'Pending' } }
+      };
+    }
     return { allowed: true, violations: [], sanitized };
   }
 
@@ -544,17 +639,6 @@ export function validateTeamFieldChanges(
   if (!user) {
     return { allowed: false, violations: ['Authentication required to modify claims.'], sanitized };
   }
-
-  // System Administrator role has unrestricted access across sections
-  if (user.role === 'Admin/ERP') {
-    return { allowed: true, violations: [], sanitized };
-  }
-
-  const team = getUserTeam(user);
-  const violations: string[] = [];
-  const canService = canEditServiceSection(user);
-  const canInput = canEditInputSection(user);
-  const canStore = canEditStoreSection(user);
 
   const isChanged = (key: keyof Claim) => {
     const origVal = original[key];
@@ -570,10 +654,70 @@ export function validateTeamFieldChanges(
     return origVal !== newVal;
   };
 
+  const violations: string[] = [];
+
+  // Enforce Two-Level Sequential Approval rules for ALL users (including Admin/ERP)
+  const APPROVAL_KEYS: (keyof Claim)[] = ['serviceInchargeApproval', 'importExportApproval', 'approvalHistory'];
+  const origEffective = getEffectiveApprovalState(original);
+
+  const isMeaningfulApprovalChange = (
+    origRecord: ApprovalLevelRecord | undefined,
+    incRecord: ApprovalLevelRecord | undefined
+  ) => {
+    const oStatus = origRecord?.status ?? 'Pending';
+    const iStatus = incRecord?.status ?? 'Pending';
+    return (
+      oStatus !== iStatus ||
+      (origRecord?.actionBy ?? '') !== (incRecord?.actionBy ?? '') ||
+      (origRecord?.remarks ?? '') !== (incRecord?.remarks ?? '')
+    );
+  };
+
+  if (isMeaningfulApprovalChange(original.serviceInchargeApproval, incoming.serviceInchargeApproval)) {
+    if (!canApproveServiceIncharge(user)) {
+      violations.push(`Unauthorized Level 1 approval modification by '${user.name}' (${user.role}). Service In-charge authorization required.`);
+      sanitized.serviceInchargeApproval = original.serviceInchargeApproval;
+    }
+  }
+
+  const effectiveL1AfterCheck = sanitized.serviceInchargeApproval || origEffective.level1;
+  const rawIncomingL2Status = incoming.importExportApproval?.status;
+  if (isMeaningfulApprovalChange(original.importExportApproval, incoming.importExportApproval)) {
+    if (!canApproveImportExportIncharge(user)) {
+      violations.push(`Unauthorized Level 2 approval modification by '${user.name}' (${user.role}). Import & Export In-charge authorization required.`);
+      sanitized.importExportApproval = original.importExportApproval;
+    } else if (rawIncomingL2Status && rawIncomingL2Status !== 'Pending' && effectiveL1AfterCheck.status !== 'Approved') {
+      violations.push(`Sequential Approval Violation: Level 1 (Service In-charge) approval is mandatory before Import & Export In-charge can process or approve.`);
+      sanitized.importExportApproval = original.importExportApproval;
+    }
+  }
+
+  // Never allow rejected or unapproved Level 1 claim to hold non-Pending Level 2 state
+  if (effectiveL1AfterCheck.status !== 'Approved' && (sanitized.importExportApproval?.status && sanitized.importExportApproval.status !== 'Pending')) {
+    sanitized.importExportApproval = original.importExportApproval?.status === 'Pending'
+      ? original.importExportApproval
+      : { status: 'Pending' };
+  }
+
+  // System Administrator role has unrestricted access across data sections (subject to sequential approval gate above)
+  if (user.role === 'Admin/ERP') {
+    return {
+      allowed: violations.length === 0,
+      violations,
+      sanitized
+    };
+  }
+
+  const team = getUserTeam(user);
+  const canService = canEditServiceSection(user);
+  const canInput = canEditInputSection(user);
+  const canStore = canEditStoreSection(user);
+  const canApproveAnyLevel = canApproveServiceIncharge(user) || canApproveImportExportIncharge(user);
+
   // If user has no edit permissions for ANY section (e.g. Viewer, Inactive), reject any modifications
-  if (!canService && !canInput && !canStore) {
+  if (!canService && !canInput && !canStore && !canApproveAnyLevel) {
     const modifiedKeys = (Object.keys(incoming) as (keyof Claim)[]).filter(k => 
-      !AUTO_GENERATED_FIELD_KEYS.includes(k) && isChanged(k)
+      !AUTO_GENERATED_FIELD_KEYS.includes(k) && !APPROVAL_KEYS.includes(k) && isChanged(k)
     );
     if (modifiedKeys.length > 0) {
       return {
@@ -675,9 +819,8 @@ export function derived(c: Claim, cfg: Config) {
 export function validate(c: Partial<Claim>, all: Claim[] = [], self?: string) {
   const e: Record<string, string> = {};
 
-  // If multi-part breakdown exists, auto-sync primary scalar fields
+  // Auto-sync scalar description/qty when parts breakdown exists; keep Customer/Product partNo independent (Change 2)
   if (c.parts && c.parts.length > 0) {
-    if (!c.partNo && c.parts[0]?.partNo) c.partNo = c.parts[0].partNo;
     if (!c.description && c.parts[0]?.description) c.description = c.parts[0].description;
     if ((!c.qty || c.qty < 1) && c.parts[0]?.qty) {
       c.qty = c.parts.reduce((sum, p) => sum + (Number(p.qty) || 0), 0);
@@ -691,7 +834,7 @@ export function validate(c: Partial<Claim>, all: Claim[] = [], self?: string) {
     ['claimNo', 'Claim No. is required'],
     ['customerName', 'Customer Name is required'],
     ['serialNo', 'Serial No. is required'],
-    ['partNo', 'Part No. is required'],
+    ['partNo', 'Part name / description is required'],
     ['category', 'Claim Category is required'],
     ['importInvoiceNo', 'Import Invoice Number is required'],
     ['importInvoiceDate', 'Import Invoice Date is required']
@@ -1204,4 +1347,187 @@ export function buildAutomatedStatusHistoryEntry(
     previousValue: prevStatus ?? 'New Claim',
     newValue: nextStatus
   };
+}
+
+// -------------------------------------------------------------
+// SEQUENTIAL TWO-LEVEL APPROVAL WORKFLOW (SECTION 3)
+// Level 1: Service In-charge -> Level 2: Import & Export In-charge
+// -------------------------------------------------------------
+
+export interface EffectiveApprovalState {
+  level1: ApprovalLevelRecord;
+  level2: ApprovalLevelRecord;
+  currentStage:
+    | 'Level 1 Pending (Service In-charge)'
+    | 'Rejected at Level 1 (Service In-charge)'
+    | 'Level 2 Pending (Import & Export In-charge)'
+    | 'Rejected at Level 2 (Import & Export In-charge)'
+    | 'Fully Approved (Level 1 & Level 2)';
+  canProceedToLevel2: boolean;
+  isFullyApproved: boolean;
+}
+
+export function getEffectiveApprovalState(claim: Partial<Claim>): EffectiveApprovalState {
+  // Backward compatibility: map legacy approvalStatus only if Level 1 record is absent
+  let level1: ApprovalLevelRecord;
+  if (claim.serviceInchargeApproval) {
+    level1 = claim.serviceInchargeApproval;
+  } else if (claim.approvalStatus === 'Approved' || claim.approvalStatus === 'Rejected') {
+    level1 = {
+      status: claim.approvalStatus,
+      actionBy: claim.approvedBy,
+      actionAt: claim.approvedDate,
+      remarks: claim.approvalRemarks
+    };
+  } else {
+    level1 = { status: 'Pending' };
+  }
+
+  const level2: ApprovalLevelRecord =
+    level1.status === 'Approved'
+      ? (claim.importExportApproval || { status: 'Pending' })
+      : { status: 'Pending' };
+
+  let currentStage: EffectiveApprovalState['currentStage'] = 'Level 1 Pending (Service In-charge)';
+  if (level1.status === 'Rejected') {
+    currentStage = 'Rejected at Level 1 (Service In-charge)';
+  } else if (level1.status !== 'Approved') {
+    currentStage = 'Level 1 Pending (Service In-charge)';
+  } else if (level2.status === 'Rejected') {
+    currentStage = 'Rejected at Level 2 (Import & Export In-charge)';
+  } else if (level2.status !== 'Approved') {
+    currentStage = 'Level 2 Pending (Import & Export In-charge)';
+  } else {
+    currentStage = 'Fully Approved (Level 1 & Level 2)';
+  }
+
+  return {
+    level1,
+    level2,
+    currentStage,
+    canProceedToLevel2: level1.status === 'Approved',
+    isFullyApproved: level1.status === 'Approved' && level2.status === 'Approved'
+  };
+}
+
+export interface ApprovalActionResult {
+  success: boolean;
+  error?: string;
+  updatedClaim?: Claim;
+}
+
+export function executeApprovalAction(
+  claim: Claim,
+  level: 1 | 2,
+  decision: 'Approved' | 'Rejected',
+  user: AppUser | null | undefined,
+  remarks?: string
+): ApprovalActionResult {
+  if (!user || user.status === 'Inactive') {
+    return {
+      success: false,
+      error: 'Authentication with an Active user account is required to record approvals.'
+    };
+  }
+
+  const timestamp = new Date().toISOString();
+  const effective = getEffectiveApprovalState(claim);
+
+  if (level === 1) {
+    if (!canApproveServiceIncharge(user)) {
+      return {
+        success: false,
+        error: `Access Restricted: '${user.name}' (${user.role}) is not authorized for Level 1 Service In-charge approval.`
+      };
+    }
+
+    const previousStatus = effective.level1.status;
+    const newLevel1: ApprovalLevelRecord = {
+      status: decision,
+      actionBy: user.name,
+      actionByRole: user.role,
+      actionByEmployeeId: user.employeeId,
+      actionAt: timestamp,
+      remarks: (remarks || '').trim()
+    };
+
+    const historyEntry: ApprovalHistoryEntry = {
+      id: crypto.randomUUID(),
+      level: 1,
+      levelName: 'Service In-charge',
+      action: decision,
+      previousStatus,
+      newStatus: decision,
+      performedBy: user.name,
+      performedByRole: user.role,
+      performedByEmployeeId: user.employeeId,
+      timestamp,
+      remarks: (remarks || '').trim()
+    };
+
+    // If Level 1 rejects, ensure Level 2 cannot hold stale Approved/Rejected state
+    const nextLevel2: ApprovalLevelRecord =
+      decision === 'Rejected' ? { status: 'Pending' } : effective.level2;
+
+    const updatedClaim: Claim = {
+      ...claim,
+      serviceInchargeApproval: newLevel1,
+      importExportApproval: nextLevel2,
+      approvalHistory: [historyEntry, ...(claim.approvalHistory || [])]
+    };
+
+    return { success: true, updatedClaim };
+  }
+
+  // Level 2 — Import & Export In-charge
+  if (!canApproveImportExportIncharge(user)) {
+    return {
+      success: false,
+      error: `Access Restricted: '${user.name}' (${user.role}) is not authorized for Level 2 Import & Export In-charge approval.`
+    };
+  }
+
+  if (effective.level1.status !== 'Approved') {
+    const reason =
+      effective.level1.status === 'Rejected'
+        ? 'Level 1 (Service In-charge) rejected this claim. A rejected claim cannot proceed to Import & Export approval.'
+        : 'Sequential Approval Enforced: Level 1 (Service In-charge) approval must be completed before Import & Export In-charge can review or approve.';
+    return {
+      success: false,
+      error: reason
+    };
+  }
+
+  const previousStatus = effective.level2.status;
+  const newLevel2: ApprovalLevelRecord = {
+    status: decision,
+    actionBy: user.name,
+    actionByRole: user.role,
+    actionByEmployeeId: user.employeeId,
+    actionAt: timestamp,
+    remarks: (remarks || '').trim()
+  };
+
+  const historyEntry: ApprovalHistoryEntry = {
+    id: crypto.randomUUID(),
+    level: 2,
+    levelName: 'Import & Export In-charge',
+    action: decision,
+    previousStatus,
+    newStatus: decision,
+    performedBy: user.name,
+    performedByRole: user.role,
+    performedByEmployeeId: user.employeeId,
+    timestamp,
+    remarks: (remarks || '').trim()
+  };
+
+  const updatedClaim: Claim = {
+    ...claim,
+    serviceInchargeApproval: effective.level1,
+    importExportApproval: newLevel2,
+    approvalHistory: [historyEntry, ...(claim.approvalHistory || [])]
+  };
+
+  return { success: true, updatedClaim };
 }

@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Claim, Config, CATEGORIES, derived, validate, ClaimEvent, 
-  ClaimDocument, gates, ClaimPart, ClaimPartImage, getFinancialYear, 
+  ClaimDocument, gates, ClaimPart, ClaimPartImage, ClaimLabelImage, getFinancialYear, 
   FINANCIAL_YEARS, generateNextClaimNumber, commitClaimSequence,
   validateTeamFieldChanges, computeAutoFields, Outcome, Response, SettlementMethod,
+  CLAIM_AGAINST_OPTIONS, ClaimAgainstOption, normalizeClaimAgainstOption,
+  getEffectiveApprovalState, executeApprovalAction,
   applyOemOutcomeChange, applyOemOutcomeRemarkChange, applyOemSettlementChange,
   applyVendorResponseChange, applyVendorResponseRemarkChange,
   applyCapaStatusChange, applyCapaRemarkChange
@@ -13,6 +15,8 @@ import {
   canEditServiceSection, 
   canEditInputSection, 
   canEditStoreSection, 
+  canApproveServiceIncharge,
+  canApproveImportExportIncharge,
   getUserTeam 
 } from '../auth';
 import { Repository } from '../repository';
@@ -22,12 +26,13 @@ import { StatusBadge, SLAStatusBadge } from './StatusBadge';
 import { ClaimLedger } from './ClaimLedger';
 import { DocumentVault } from './DocumentVault';
 import { PartManager } from './PartManager';
-import { generateMilestonePdf, viewPdf } from '../pdfService';
+import { generateMilestonePdf, viewPdf, downloadPdf } from '../pdfService';
 import { 
   X, Save, FileText, Package, ShoppingBag, Truck, Building2, 
   HelpCircle, DollarSign, AlertTriangle, ShieldCheck, History, 
   Paperclip, CheckCircle2, ListOrdered, FolderOpen, Award, Camera, 
-  Lock, Check, Sparkles, Info, XCircle, Split, Plus 
+  Lock, Check, Sparkles, Info, XCircle, Split, Plus,
+  Upload, Eye, Download, ZoomIn, Trash2
 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 
@@ -51,13 +56,24 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
         {
           id: crypto.randomUUID(),
           srNo: 1,
-          partNo: base.partNo || '',
-          description: base.description || '',
+          partNo: '',
+          description: '',
           qty: base.qty || 1,
           remarks: '',
+          technicalDetails: '',
           images: []
         }
       ];
+    }
+    // Preserve custom legacy claimAgainst string safely in claimAgainstOtherDetails
+    const normalizedAgainst = normalizeClaimAgainstOption(base.claimAgainst);
+    if (base.claimAgainst && normalizedAgainst === 'Other' && base.claimAgainst.trim().toLowerCase() !== 'other' && !base.claimAgainstOtherDetails) {
+      base.claimAgainstOtherDetails = base.claimAgainst;
+      base.claimAgainst = 'Other';
+    } else if (base.claimAgainst) {
+      base.claimAgainst = normalizedAgainst;
+    } else {
+      base.claimAgainst = 'Service Call';
     }
     // Auto-generate claim number on new claim filing
     if (!base.claimNo) {
@@ -75,14 +91,26 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
   const [activeTabSection, setActiveTabSection] = useState<string>('all');
   const [events, setEvents] = useState<ClaimEvent[]>([]);
   const [documents, setDocuments] = useState<ClaimDocument[]>([]);
-  const canApproveClaim = hasPermission('claim:approve');
-  const canEditClaim = hasPermission('claim:edit') || hasPermission('claim:create');
+  const [labelUploadError, setLabelUploadError] = useState<string | null>(null);
+  const [showLabelLightbox, setShowLabelLightbox] = useState<boolean>(false);
+  const [machineInvoiceError, setMachineInvoiceError] = useState<string | null>(null);
+  const [partInvoiceError, setPartInvoiceError] = useState<string | null>(null);
+  const [level1RemarksInput, setLevel1RemarksInput] = useState<string>(() => initial.serviceInchargeApproval?.remarks || initial.approvalRemarks || '');
+  const [level2RemarksInput, setLevel2RemarksInput] = useState<string>(() => initial.importExportApproval?.remarks || '');
+  const [approvalActionError, setApprovalActionError] = useState<string | null>(null);
+  const labelFileInputRef = useRef<HTMLInputElement | null>(null);
+  const machineInvoiceInputRef = useRef<HTMLInputElement | null>(null);
+  const partInvoiceInputRef = useRef<HTMLInputElement | null>(null);
+
+  const canApproveLevel1 = canApproveServiceIncharge(currentUser);
+  const canApproveLevel2 = canApproveImportExportIncharge(currentUser);
   const userTeam = getUserTeam(currentUser);
   const canEditService = canEditServiceSection(currentUser);
   const canEditInput = canEditInputSection(currentUser);
   const canEditStore = canEditStoreSection(currentUser);
 
   const d = derived(c, config);
+  const effectiveApproval = getEffectiveApprovalState(c);
 
   // Load events, documents and part images on mount
   useEffect(() => {
@@ -95,27 +123,38 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
         if (mounted) {
           setEvents(evs);
           setDocuments(docs);
-          if (partImgs.length > 0) {
+          const labelDoc = docs.find(doc => doc.documentType === 'MACHINE_LABEL_IMAGE' && doc.fileUrl);
+          if (labelDoc || partImgs.length > 0) {
             setC(prev => {
               const currentParts = prev.parts && prev.parts.length > 0 ? prev.parts : [
                 {
                   id: crypto.randomUUID(),
                   srNo: 1,
-                  partNo: prev.partNo || '',
+                  partNo: '',
                   description: prev.description || '',
                   qty: prev.qty || 1,
                   remarks: '',
+                  technicalDetails: '',
                   images: []
                 }
               ];
-              const updatedParts = currentParts.map(p => {
-                const imgsForPart = partImgs.filter(img => img.partId === p.id);
-                if (imgsForPart.length > 0) {
-                  return { ...p, images: imgsForPart };
-                }
-                return p;
-              });
-              return { ...prev, parts: updatedParts };
+              const updatedParts = partImgs.length > 0
+                ? currentParts.map(p => {
+                    const imgsForPart = partImgs.filter(img => img.partId === p.id);
+                    return imgsForPart.length > 0 ? { ...p, images: imgsForPart } : p;
+                  })
+                : currentParts;
+              const restoredLabel = (!prev.machineLabelImage && labelDoc && labelDoc.fileUrl)
+                ? {
+                    id: labelDoc.id,
+                    fileName: labelDoc.fileName,
+                    fileUrl: labelDoc.fileUrl,
+                    fileSize: labelDoc.fileSize,
+                    uploadedBy: labelDoc.uploadedBy,
+                    uploadedAt: labelDoc.uploadedAt
+                  }
+                : prev.machineLabelImage;
+              return { ...prev, parts: updatedParts, machineLabelImage: restoredLabel };
             });
           }
         }
@@ -247,7 +286,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     setC(prev => {
       const u = { ...prev, parts: updatedParts };
       if (updatedParts.length > 0) {
-        u.partNo = updatedParts[0].partNo;
         u.description = updatedParts[0].description;
         u.qty = updatedParts.reduce((sum, p) => sum + (Number(p.qty) || 0), 0);
       }
@@ -255,10 +293,145 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     });
     setErr(prev => {
       const newErr = { ...prev };
-      delete newErr.partNo;
       delete newErr.qty;
       return newErr;
     });
+  };
+
+  const handleClaimAgainstChange = (option: ClaimAgainstOption) => {
+    setC(prev => ({
+      ...prev,
+      claimAgainst: option,
+      claimAgainstOtherDetails: option === 'Other' ? (prev.claimAgainstOtherDetails || '') : ''
+    }));
+  };
+
+  const formatFileSize = (bytes: number) =>
+    bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+  const handleMachineLabelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setLabelUploadError(null);
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      setLabelUploadError(`Unsupported format "${file.name}". Please upload a JPG, PNG, or WEBP image.`);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setLabelUploadError(`File too large (${formatFileSize(file.size)}). Maximum allowed image size is 5 MB.`);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        setLabelUploadError('Unable to read image file.');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const id = crypto.randomUUID();
+      const labelImage: ClaimLabelImage = {
+        id,
+        fileName: file.name,
+        fileUrl: dataUrl,
+        fileSize: formatFileSize(file.size),
+        uploadedBy: currentUser.name,
+        uploadedAt: nowIso
+      };
+      setC(prev => ({ ...prev, machineLabelImage: labelImage }));
+      await repo.addClaimDocument({
+        id,
+        claimId: c.id,
+        documentType: 'MACHINE_LABEL_IMAGE',
+        documentNo: c.serialNo ? `LBL-${c.serialNo}` : `LBL-${id.slice(0, 6).toUpperCase()}`,
+        documentDate: nowIso.substring(0, 10),
+        fileName: file.name,
+        fileUrl: dataUrl,
+        uploadedBy: currentUser.name,
+        uploadedAt: nowIso,
+        fileSize: labelImage.fileSize,
+        remarks: `Machine rating/serial label photograph (${c.serialNo || 'Serial N/A'})`
+      });
+      setDocuments(await repo.getClaimDocuments(c.id));
+    };
+    reader.onerror = () => setLabelUploadError('Failed to read image file. Please try again.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleInvoiceDocUpload = (docType: 'MACHINE_INVOICE' | 'PART_INVOICE', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const setError = docType === 'MACHINE_INVOICE' ? setMachineInvoiceError : setPartInvoiceError;
+    setError(null);
+    if (!file) return;
+
+    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase()) && !file.name.toLowerCase().endsWith('.pdf')) {
+      setError(`Unsupported format "${file.name}". Please upload a PDF, JPG, PNG, or WEBP file.`);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError(`File too large (${formatFileSize(file.size)}). Maximum allowed file size is 5 MB.`);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        setError('Unable to read invoice document.');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const docNo =
+        docType === 'MACHINE_INVOICE'
+          ? (c.importInvoiceNo || c.turelTaxInvoiceNo || `MINV-${Date.now().toString().slice(-5)}`)
+          : (c.partImportInvoiceNo || c.partTurelTaxInvoiceNo || `PINV-${Date.now().toString().slice(-5)}`);
+      const doc: ClaimDocument = {
+        id: crypto.randomUUID(),
+        claimId: c.id,
+        documentType: docType,
+        documentNo: docNo,
+        documentDate: nowIso.substring(0, 10),
+        fileName: file.name,
+        fileUrl: dataUrl,
+        uploadedBy: currentUser.name,
+        uploadedAt: nowIso,
+        fileSize: formatFileSize(file.size),
+        remarks: docType === 'MACHINE_INVOICE' ? 'Machine commercial invoice attachment' : 'Part commercial invoice attachment'
+      };
+      await repo.addClaimDocument(doc);
+      setDocuments(await repo.getClaimDocuments(c.id));
+    };
+    reader.onerror = () => setError('Failed to read document file. Please try again.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleViewClaimDoc = (doc: ClaimDocument) => {
+    if (!doc.fileUrl) {
+      alert('No file preview data stored for this attachment.');
+      return;
+    }
+    if (doc.fileUrl.startsWith('data:image/')) {
+      const w = window.open('');
+      if (w) {
+        w.document.write(`
+          <html>
+            <head><title>${doc.fileName}</title></head>
+            <body style="margin:0;padding:24px;background:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;color:#f8fafc;">
+              <h3 style="margin-bottom:8px;">${doc.fileName}</h3>
+              <img src="${doc.fileUrl}" style="max-width:92%;max-height:82vh;object-fit:contain;border-radius:8px;" alt="${doc.fileName}" />
+            </body>
+          </html>
+        `);
+      }
+      return;
+    }
+    viewPdf(doc.fileUrl);
   };
 
   const handleAddPartImage = async (partId: string, image: ClaimPartImage) => {
@@ -291,60 +464,62 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     setDocuments(await repo.getClaimDocuments(c.id));
   };
 
-  // Technical / QA Approval Action
-  const handleApproveClaim = async () => {
-    if (!canApproveClaim) {
-      alert('Access Restricted: You require Claim Approval (claim:approve) permission to authorize claims.');
+  // Sequential Two-Level Approval Workflow Handler (Section 3 — Change 7)
+  const handleSequentialApproval = async (level: 1 | 2, decision: 'Approved' | 'Rejected') => {
+    setApprovalActionError(null);
+    const remarks = level === 1 ? level1RemarksInput : level2RemarksInput;
+    const res = executeApprovalAction(c, level, decision, currentUser, remarks);
+    if (!res.success || !res.updatedClaim) {
+      const msg = res.error || 'Approval action denied.';
+      setApprovalActionError(msg);
       return;
     }
 
-    const today = new Date().toISOString().substring(0, 10);
-    const updated = {
-      ...c,
-      approvalStatus: 'Approved' as const,
-      approvedBy: `${currentUser.name} (${currentUser.role})`,
-      approvedDate: today,
-      approvalRemarks: c.approvalRemarks || 'Warranty validity verified. Technical evaluation approves OEM submission.'
-    };
+    const updated = res.updatedClaim;
     setC(updated);
 
-    // Create event and document
+    const today = new Date().toISOString().substring(0, 10);
     const eventId = crypto.randomUUID();
     const docId = crypto.randomUUID();
-    const apvNo = `APV-${c.claimNo ? c.claimNo.replace(/[^a-zA-Z0-9]/g, '').slice(-7) : Date.now().toString().slice(-6)}`;
+    const apvNo = `APV-L${level}-${c.claimNo ? c.claimNo.replace(/[^a-zA-Z0-9]/g, '').slice(-7) : Date.now().toString().slice(-6)}`;
+    const levelLabel = level === 1 ? 'Level 1 (Service In-charge)' : 'Level 2 (Import & Export In-charge)';
 
     const event: ClaimEvent = {
       id: eventId,
       claimId: c.id,
-      eventType: 'CLAIM_APPROVED',
+      eventType: decision === 'Approved' ? 'CLAIM_APPROVED' : 'CLAIM_REJECTED',
       eventDate: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      status: 'Approved',
+      status: `${levelLabel} ${decision}`,
       referenceNo: apvNo,
-      remarks: 'Technical verification confirms warranty coverage. Authorized for OEM filing.',
+      remarks: remarks.trim() || `${levelLabel} marked claim as ${decision}.`,
       performedBy: `${currentUser.name} (${currentUser.role})`,
       performedByRole: currentUser.role,
       createdAt: new Date().toISOString(),
-      documentId: docId
-    };
-
-    const doc: ClaimDocument = {
-      id: docId,
-      claimId: c.id,
-      eventId: eventId,
-      documentType: 'APPROVAL_NOTE',
-      documentNo: apvNo,
-      documentDate: today,
-      fileName: `Approval_${c.claimNo || 'Claim'}.pdf`,
-      uploadedBy: currentUser.name,
-      uploadedAt: new Date().toISOString(),
-      fileSize: '45 KB'
+      documentId: decision === 'Approved' ? docId : undefined
     };
 
     await repo.addClaimEvent(event);
-    await repo.addClaimDocument(doc);
+    if (decision === 'Approved') {
+      const doc: ClaimDocument = {
+        id: docId,
+        claimId: c.id,
+        eventId,
+        documentType: 'APPROVAL_NOTE',
+        documentNo: apvNo,
+        documentDate: today,
+        fileName: `Approval_L${level}_${c.claimNo || 'Claim'}.pdf`,
+        uploadedBy: currentUser.name,
+        uploadedAt: new Date().toISOString(),
+        fileSize: '45 KB'
+      };
+      await repo.addClaimDocument(doc);
+    }
+
     setEvents(await repo.getClaimEvents(c.id));
     setDocuments(await repo.getClaimDocuments(c.id));
-    await onSave(updated);
+    if (!isNewClaim) {
+      await onSave(updated);
+    }
   };
 
   // Generate Closing Note Action (Strictly 4-Gate Interlocked)
@@ -636,8 +811,8 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
   const sections = [
     { id: 'info', label: 'Section 1: Claim Information', icon: FileText },
     { id: 'customer', label: 'Section 1: Customer / Product', icon: Package },
-    { id: 'parts', label: 'Section 1: Defect Evidence', icon: Camera },
     { id: 'commercial', label: 'Section 2: Commercial / Invoice', icon: ShoppingBag },
+    { id: 'approval', label: 'Section 3: Approval Workflow', icon: ShieldCheck },
     { id: 'oem', label: 'Block 6 — OEM Control', icon: Building2 },
     { id: 'interim', label: 'Section 3: Interim Sourcing', icon: AlertTriangle },
     { id: 'movement', label: 'Section 3: Material Movement', icon: Truck },
@@ -690,16 +865,31 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               <div className="form-grid-3">
                 <label className="form-field">
                   <span className="field-label">Claim Against <strong className="req">*</strong></span>
-                  <input 
-                    type="text" 
-                    value={c.claimAgainst} 
-                    onChange={e => set('claimAgainst', e.target.value)} 
-                    placeholder="e.g. Service call / Transit damage"
+                  <select
+                    value={normalizeClaimAgainstOption(c.claimAgainst)}
+                    onChange={e => handleClaimAgainstChange(e.target.value as ClaimAgainstOption)}
                     disabled={!canEditService}
                     className={!canEditService ? 'field-locked' : ''}
-                  />
+                  >
+                    {CLAIM_AGAINST_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
                   {err.claimAgainst && <small className="field-error">{err.claimAgainst}</small>}
                 </label>
+                {normalizeClaimAgainstOption(c.claimAgainst) === 'Other' && (
+                  <label className="form-field" data-testid="claim-against-other-field">
+                    <span className="field-label">Claim Against Description (Other)</span>
+                    <input
+                      type="text"
+                      value={c.claimAgainstOtherDetails || ''}
+                      onChange={e => set('claimAgainstOtherDetails', e.target.value)}
+                      placeholder="Specify claim reference / description..."
+                      disabled={!canEditService}
+                      className={!canEditService ? 'field-locked' : ''}
+                    />
+                  </label>
+                )}
                 <label className="form-field">
                   <span className="field-label">Call No. <strong className="req">*</strong></span>
                   <input 
@@ -801,76 +991,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </select>
                   {err.category && <small className="field-error">{err.category}</small>}
                 </label>
-                <label className="form-field">
-                  <span className="field-label">Quantity <strong className="req">*</strong></span>
-                  <input 
-                    type="number" 
-                    min="1" 
-                    value={c.qty} 
-                    onChange={e => set('qty', Number(e.target.value))}
-                    disabled={!canEditService}
-                    className={!canEditService ? 'field-locked' : ''}
-                  />
-                  {err.qty && <small className="field-error">{err.qty}</small>}
-                </label>
-                <label className="form-field">
-                  <span className="field-label">Technical Approval Status</span>
-                  <div className="approval-status-box">
-                    <span className={`approval-pill ${c.approvalStatus === 'Approved' ? 'appr-yes' : 'appr-pending'}`}>
-                      {c.approvalStatus || 'Pending Approval'}
-                    </span>
-                    {c.approvalStatus !== 'Approved' && (
-                      <button 
-                        type="button" 
-                        className={`btn-inline-approve ${!canEditService ? 'btn-disabled' : ''}`} 
-                        onClick={() => {
-                          if (canEditService) handleApproveClaim();
-                          else alert('Service Team or Management/Admin permission required to approve claims.');
-                        }}
-                        disabled={!canEditService}
-                      >
-                        Approve Now
-                      </button>
-                    )}
-                  </div>
-                </label>
-                {(c.approvalStatus === 'Approved' || c.approvalStatus === 'Rejected') && (
-                  <label className="form-field span-3 dynamic-remark-field">
-                    <span className="field-label dynamic-remark-label">
-                      <span>
-                        {c.approvalStatus === 'Rejected'
-                          ? 'Reason for Rejection (Technical Approval)'
-                          : 'Technical Approval Remark'}
-                      </span>
-                      <span className={`dynamic-remark-badge ${c.approvalStatus === 'Rejected' ? 'badge-bad' : 'badge-ok'}`}>
-                        {c.approvalStatus}
-                      </span>
-                    </span>
-                    <textarea
-                      rows={2}
-                      value={c.approvalRemarks || ''}
-                      onChange={e => set('approvalRemarks', e.target.value)}
-                      placeholder={
-                        c.approvalStatus === 'Rejected'
-                          ? 'Specify technical/QA rejection reason...'
-                          : 'Record technical verification & approval justification...'
-                      }
-                      disabled={!canEditService && !canApproveClaim}
-                      className={(!canEditService && !canApproveClaim) ? 'field-locked' : ''}
-                    />
-                  </label>
-                )}
-                <label className="form-field span-3">
-                  <span className="field-label">Technical Description / Defect Details</span>
-                  <textarea 
-                    rows={2} 
-                    value={c.description} 
-                    onChange={e => set('description', e.target.value)} 
-                    placeholder="Detailed description of defect, symptom, or transit damage..."
-                    disabled={!canEditService}
-                    className={!canEditService ? 'field-locked' : ''}
-                  />
-                </label>
               </div>
             </fieldset>
   );
@@ -927,21 +1047,115 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   <input 
                     type="text" 
                     value={c.partNo} 
-                    onChange={e => {
-                      const v = e.target.value;
-                      set('partNo', v);
-                      if (c.parts && c.parts.length > 0) {
-                        const updatedParts = c.parts.map((p, i) => i === 0 ? { ...p, partNo: v } : p);
-                        setC(prev => ({ ...prev, partNo: v, parts: updatedParts }));
-                      }
-                    }} 
-                    placeholder="e.g. DISP-131B"
+                    onChange={e => set('partNo', e.target.value)} 
+                    placeholder="e.g. High-Speed Lockstitch Machine"
                     disabled={!canEditService}
                     className={!canEditService ? 'field-locked' : ''}
                   />
                   {err.partNo && <small className="field-error">{err.partNo}</small>}
                 </label>
+                {/* Change 3: Machine Identification / Rating Label Image Attachment */}
+                <div className="form-field span-2 machine-label-upload-box" data-testid="machine-label-section">
+                  <span className="field-label">Machine Identification / Rating Label Photo (Serial No. Verification)</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    ref={labelFileInputRef}
+                    style={{ display: 'none' }}
+                    onChange={handleMachineLabelUpload}
+                    disabled={!canEditService}
+                    aria-label="Upload Machine Identification Label Image"
+                  />
+                  <div className="machine-label-row">
+                    {c.machineLabelImage ? (
+                      <div className="machine-label-preview-card">
+                        <img
+                          src={c.machineLabelImage.fileUrl}
+                          alt={c.machineLabelImage.fileName}
+                          className="machine-label-thumb"
+                          onClick={() => setShowLabelLightbox(true)}
+                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                        />
+                        <div className="machine-label-meta">
+                          <strong>{c.machineLabelImage.fileName}</strong>
+                          <small>
+                            {c.machineLabelImage.fileSize || 'Image'} · {c.machineLabelImage.uploadedBy}
+                          </small>
+                        </div>
+                        <div className="machine-label-actions">
+                          <button
+                            type="button"
+                            className="btn-inline-approve"
+                            onClick={() => setShowLabelLightbox(true)}
+                            title="Preview machine identification label"
+                          >
+                            <Eye size={12} /> View
+                          </button>
+                          {canEditService && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-inline-approve"
+                                onClick={() => labelFileInputRef.current?.click()}
+                              >
+                                <Camera size={12} /> Replace
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-inline-approve"
+                                onClick={() => set('machineLabelImage', undefined)}
+                                title="Remove attachment"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="machine-label-empty">
+                        <span className="machine-label-hint">Upload photo of machine rating/serial label (JPG, PNG, WEBP · max 5 MB)</span>
+                        {canEditService && (
+                          <button
+                            type="button"
+                            className="btn-attach-image"
+                            onClick={() => labelFileInputRef.current?.click()}
+                          >
+                            <Camera size={14} />
+                            <span>+ Attach Rating Label</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {labelUploadError && <small className="field-error">{labelUploadError}</small>}
+                </div>
               </div>
+              {showLabelLightbox && c.machineLabelImage && (
+                <div className="image-lightbox-overlay" onClick={() => setShowLabelLightbox(false)}>
+                  <div className="image-lightbox-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '640px' }}>
+                    <div className="lightbox-header">
+                      <div className="lightbox-title-left">
+                        <Camera size={18} />
+                        <div>
+                          <h4>Machine Identification / Rating Label</h4>
+                          <p className="lightbox-sub">Serial No: <strong>{c.serialNo || 'N/A'}</strong> · {c.machineLabelImage.fileName}</p>
+                        </div>
+                      </div>
+                      <button type="button" className="lightbox-close-btn" onClick={() => setShowLabelLightbox(false)}>
+                        <X size={18} />
+                      </button>
+                    </div>
+                    <div className="lightbox-body" style={{ padding: '16px', textAlign: 'center' }}>
+                      <img
+                        src={c.machineLabelImage.fileUrl}
+                        alt={c.machineLabelImage.fileName}
+                        style={{ maxWidth: '100%', maxHeight: '65vh', objectFit: 'contain', borderRadius: '6px' }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </fieldset>
   );
 
@@ -959,71 +1173,456 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
             </div>
   );
 
-  const renderCommercialInvoiceSection = () => (
+  const renderCommercialInvoiceSection = () => {
+    const machineInvoiceDocs = documents.filter(doc => doc.documentType === 'MACHINE_INVOICE');
+    const partInvoiceDocs = documents.filter(doc => doc.documentType === 'PART_INVOICE');
+
+    return (
             <fieldset className="enterprise-fieldset">
               <legend>
                 <div className="section-legend-header">
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><ShoppingBag size={16} /> 5. COMMERCIAL / INVOICE</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><ShoppingBag size={16} /> 5. COMMERCIAL / INVOICE DETAILS</span>
                   <span className={`fieldset-team-tag ${canEditInput ? 'editable' : 'readonly'}`}>
                     {canEditInput ? <Check size={12} /> : <Lock size={12} />}
                     <span>Input Team {canEditInput ? 'Editable' : 'Only (Read-Only)'}</span>
                   </span>
                 </div>
               </legend>
-              <div className="form-grid-3">
-                <label className="form-field">
-                  <span className="field-label">Import Invoice No. <strong className="req">*</strong></span>
-                  <input 
-                    type="text" 
-                    value={c.importInvoiceNo} 
-                    onChange={e => set('importInvoiceNo', e.target.value)} 
-                    placeholder="e.g. IMP-2026-0045"
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
+
+              <div className="commercial-subsections-stack">
+                {/* 2.5.1 Commercial Invoice – Machine Details */}
+                <div className="commercial-subsection" data-testid="commercial-machine-subsection">
+                  <div className="commercial-subsection-header">
+                    <strong>2.5.1 Commercial Invoice – Machine Details</strong>
+                    {canEditInput && (
+                      <button
+                        type="button"
+                        className="btn-inline-approve"
+                        onClick={() => machineInvoiceInputRef.current?.click()}
+                      >
+                        <Upload size={12} /> Upload Machine Invoice
+                      </button>
+                    )}
+                    <input
+                      type="file"
+                      accept=".pdf,image/jpeg,image/png,image/webp"
+                      ref={machineInvoiceInputRef}
+                      style={{ display: 'none' }}
+                      onChange={e => handleInvoiceDocUpload('MACHINE_INVOICE', e)}
+                      disabled={!canEditInput}
+                      aria-label="Upload Machine Commercial Invoice"
+                    />
+                  </div>
+                  <div className="form-grid-3">
+                    <label className="form-field">
+                      <span className="field-label">Import Invoice No. (Machine) <strong className="req">*</strong></span>
+                      <input 
+                        type="text" 
+                        value={c.importInvoiceNo} 
+                        onChange={e => set('importInvoiceNo', e.target.value)} 
+                        placeholder="e.g. IMP-2026-0045"
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                      {err.importInvoiceNo && <small className="field-error">{err.importInvoiceNo}</small>}
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Import Invoice Date <strong className="req">*</strong></span>
+                      <input 
+                        type="date" 
+                        value={c.importInvoiceDate} 
+                        onChange={e => set('importInvoiceDate', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                      {err.importInvoiceDate && <small className="field-error">{err.importInvoiceDate}</small>}
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Installation Date</span>
+                      <input 
+                        type="date" 
+                        value={c.installationDate} 
+                        onChange={e => set('installationDate', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Turel Tax Invoice No. (Machine)</span>
+                      <input 
+                        type="text" 
+                        value={c.turelTaxInvoiceNo} 
+                        onChange={e => set('turelTaxInvoiceNo', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Turel Tax Invoice Date</span>
+                      <input 
+                        type="date" 
+                        value={c.turelTaxInvoiceDate} 
+                        onChange={e => set('turelTaxInvoiceDate', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Machine Invoice Remarks</span>
+                      <input
+                        type="text"
+                        value={c.machineInvoiceRemarks || ''}
+                        onChange={e => set('machineInvoiceRemarks', e.target.value)}
+                        placeholder="Optional machine invoice notes..."
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                  </div>
+                  {machineInvoiceError && <small className="field-error">{machineInvoiceError}</small>}
+                  {machineInvoiceDocs.length > 0 && (
+                    <div className="invoice-attachments-list">
+                      {machineInvoiceDocs.map(doc => (
+                        <div key={doc.id} className="invoice-attachment-chip">
+                          <FileText size={13} />
+                          <span>{doc.fileName}</span>
+                          <small>({doc.fileSize || 'File'})</small>
+                          <button type="button" className="btn-inline-approve" onClick={() => handleViewClaimDoc(doc)}>
+                            <Eye size={11} /> View
+                          </button>
+                          {doc.fileUrl && (
+                            <a href={doc.fileUrl} download={doc.fileName} className="btn-inline-approve" title="Download">
+                              <Download size={11} />
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2.5.2 Commercial Invoice – Part Details */}
+                <div className="commercial-subsection" data-testid="commercial-part-subsection">
+                  <div className="commercial-subsection-header">
+                    <strong>2.5.2 Commercial Invoice – Part Details</strong>
+                    {canEditInput && (
+                      <button
+                        type="button"
+                        className="btn-inline-approve"
+                        onClick={() => partInvoiceInputRef.current?.click()}
+                      >
+                        <Upload size={12} /> Upload Part Invoice
+                      </button>
+                    )}
+                    <input
+                      type="file"
+                      accept=".pdf,image/jpeg,image/png,image/webp"
+                      ref={partInvoiceInputRef}
+                      style={{ display: 'none' }}
+                      onChange={e => handleInvoiceDocUpload('PART_INVOICE', e)}
+                      disabled={!canEditInput}
+                      aria-label="Upload Part Commercial Invoice"
+                    />
+                  </div>
+                  <div className="form-grid-3">
+                    <label className="form-field">
+                      <span className="field-label">Part Import Invoice No.</span>
+                      <input
+                        type="text"
+                        value={c.partImportInvoiceNo || ''}
+                        onChange={e => set('partImportInvoiceNo', e.target.value)}
+                        placeholder="e.g. P-IMP-2026-0112"
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Part Import Invoice Date</span>
+                      <input
+                        type="date"
+                        value={c.partImportInvoiceDate || ''}
+                        onChange={e => set('partImportInvoiceDate', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Part Tax Invoice No.</span>
+                      <input
+                        type="text"
+                        value={c.partTurelTaxInvoiceNo || ''}
+                        onChange={e => set('partTurelTaxInvoiceNo', e.target.value)}
+                        placeholder="e.g. P-TAX-2026-0098"
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="field-label">Part Tax Invoice Date</span>
+                      <input
+                        type="date"
+                        value={c.partTurelTaxInvoiceDate || ''}
+                        onChange={e => set('partTurelTaxInvoiceDate', e.target.value)}
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                    <label className="form-field span-2">
+                      <span className="field-label">Part Invoice Remarks</span>
+                      <input
+                        type="text"
+                        value={c.partInvoiceRemarks || ''}
+                        onChange={e => set('partInvoiceRemarks', e.target.value)}
+                        placeholder="Optional part-level commercial invoice notes..."
+                        disabled={!canEditInput}
+                        className={!canEditInput ? 'field-locked' : ''}
+                      />
+                    </label>
+                  </div>
+                  {partInvoiceError && <small className="field-error">{partInvoiceError}</small>}
+                  {partInvoiceDocs.length > 0 && (
+                    <div className="invoice-attachments-list">
+                      {partInvoiceDocs.map(doc => (
+                        <div key={doc.id} className="invoice-attachment-chip">
+                          <FileText size={13} />
+                          <span>{doc.fileName}</span>
+                          <small>({doc.fileSize || 'File'})</small>
+                          <button type="button" className="btn-inline-approve" onClick={() => handleViewClaimDoc(doc)}>
+                            <Eye size={11} /> View
+                          </button>
+                          {doc.fileUrl && (
+                            <a href={doc.fileUrl} download={doc.fileName} className="btn-inline-approve" title="Download">
+                              <Download size={11} />
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </fieldset>
+    );
+  };
+
+  const renderApprovalWorkflowSection = () => (
+            <fieldset className="enterprise-fieldset" data-testid="approval-workflow-section">
+              <legend>
+                <div className="section-legend-header">
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <ShieldCheck size={16} /> SECTION 3 — SEQUENTIAL TWO-LEVEL APPROVAL WORKFLOW
+                  </span>
+                  <StatusBadge
+                    status={effectiveApproval.currentStage}
+                    type={
+                      effectiveApproval.currentStage.includes('Rejected')
+                        ? 'bad'
+                        : effectiveApproval.isFullyApproved
+                        ? 'ok'
+                        : 'w'
+                    }
                   />
-                  {err.importInvoiceNo && <small className="field-error">{err.importInvoiceNo}</small>}
-                </label>
-                <label className="form-field">
-                  <span className="field-label">Import Invoice Date <strong className="req">*</strong></span>
-                  <input 
-                    type="date" 
-                    value={c.importInvoiceDate} 
-                    onChange={e => set('importInvoiceDate', e.target.value)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  />
-                  {err.importInvoiceDate && <small className="field-error">{err.importInvoiceDate}</small>}
-                </label>
-                <label className="form-field">
-                  <span className="field-label">Installation Date</span>
-                  <input 
-                    type="date" 
-                    value={c.installationDate} 
-                    onChange={e => set('installationDate', e.target.value)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  />
-                </label>
-                <label className="form-field">
-                  <span className="field-label">Turel Tax Invoice No.</span>
-                  <input 
-                    type="text" 
-                    value={c.turelTaxInvoiceNo} 
-                    onChange={e => set('turelTaxInvoiceNo', e.target.value)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  />
-                </label>
-                <label className="form-field">
-                  <span className="field-label">Turel Tax Invoice Date</span>
-                  <input 
-                    type="date" 
-                    value={c.turelTaxInvoiceDate} 
-                    onChange={e => set('turelTaxInvoiceDate', e.target.value)}
-                    disabled={!canEditInput}
-                    className={!canEditInput ? 'field-locked' : ''}
-                  />
-                </label>
+                </div>
+              </legend>
+
+              {approvalActionError && (
+                <div className="upload-error-banner" role="alert">
+                  <AlertTriangle size={15} />
+                  <span>{approvalActionError}</span>
+                  <button type="button" className="close-banner-btn" onClick={() => setApprovalActionError(null)}>×</button>
+                </div>
+              )}
+
+              <div className="approval-levels-grid">
+                {/* LEVEL 1: SERVICE IN-CHARGE */}
+                <div
+                  className={`approval-level-card ${
+                    effectiveApproval.level1.status === 'Approved'
+                      ? 'level-approved'
+                      : effectiveApproval.level1.status === 'Rejected'
+                      ? 'level-rejected'
+                      : 'level-pending'
+                  }`}
+                  data-testid="approval-level-1-card"
+                >
+                  <div className="approval-level-header">
+                    <div>
+                      <span className="section-subtitle">LEVEL 1 REVIEW</span>
+                      <h5>Service In-charge</h5>
+                    </div>
+                    <StatusBadge
+                      status={effectiveApproval.level1.status}
+                      type={
+                        effectiveApproval.level1.status === 'Approved'
+                          ? 'ok'
+                          : effectiveApproval.level1.status === 'Rejected'
+                          ? 'bad'
+                          : 'w'
+                      }
+                    />
+                  </div>
+
+                  {effectiveApproval.level1.actionBy && (
+                    <div className="approval-meta-info">
+                      <span>By: <strong>{effectiveApproval.level1.actionBy}</strong>{effectiveApproval.level1.actionByRole ? ` (${effectiveApproval.level1.actionByRole})` : ''}</span>
+                      {effectiveApproval.level1.actionAt && (
+                        <span>At: {effectiveApproval.level1.actionAt.replace('T', ' ').substring(0, 19)}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="form-field">
+                    <span className="field-label">Level 1 Remarks</span>
+                    <textarea
+                      rows={2}
+                      value={level1RemarksInput}
+                      onChange={e => setLevel1RemarksInput(e.target.value)}
+                      placeholder="Service In-charge review & warranty remarks..."
+                      disabled={!canApproveLevel1}
+                      className={!canApproveLevel1 ? 'field-locked' : ''}
+                    />
+                  </label>
+
+                  <div className="approval-level-actions">
+                    <button
+                      type="button"
+                      className={`btn-inline-approve ${!canApproveLevel1 ? 'btn-disabled' : ''}`}
+                      onClick={() => handleSequentialApproval(1, 'Approved')}
+                      disabled={!canApproveLevel1}
+                      title={canApproveLevel1 ? 'Approve as Service In-charge' : 'Service In-charge approval rights required'}
+                    >
+                      <Check size={13} /> Approve (Level 1)
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-inline-approve btn-reject-inline ${!canApproveLevel1 ? 'btn-disabled' : ''}`}
+                      onClick={() => handleSequentialApproval(1, 'Rejected')}
+                      disabled={!canApproveLevel1}
+                      title={canApproveLevel1 ? 'Reject at Level 1' : 'Service In-charge approval rights required'}
+                    >
+                      <XCircle size={13} /> Reject (Level 1)
+                    </button>
+                  </div>
+                </div>
+
+                {/* LEVEL 2: IMPORT & EXPORT IN-CHARGE */}
+                <div
+                  className={`approval-level-card ${
+                    effectiveApproval.level2.status === 'Approved'
+                      ? 'level-approved'
+                      : effectiveApproval.level2.status === 'Rejected'
+                      ? 'level-rejected'
+                      : !effectiveApproval.canProceedToLevel2
+                      ? 'level-locked'
+                      : 'level-pending'
+                  }`}
+                  data-testid="approval-level-2-card"
+                >
+                  <div className="approval-level-header">
+                    <div>
+                      <span className="section-subtitle">LEVEL 2 REVIEW (SEQUENTIAL)</span>
+                      <h5>Import &amp; Export In-charge</h5>
+                    </div>
+                    <StatusBadge
+                      status={
+                        !effectiveApproval.canProceedToLevel2
+                          ? 'Locked (Awaiting L1)'
+                          : effectiveApproval.level2.status
+                      }
+                      type={
+                        effectiveApproval.level2.status === 'Approved'
+                          ? 'ok'
+                          : effectiveApproval.level2.status === 'Rejected'
+                          ? 'bad'
+                          : 'w'
+                      }
+                    />
+                  </div>
+
+                  {!effectiveApproval.canProceedToLevel2 && (
+                    <div className="approval-seq-lock-note">
+                      <Lock size={13} />
+                      <span>
+                        {effectiveApproval.level1.status === 'Rejected'
+                          ? 'Blocked: Claim was rejected by Level 1 Service In-charge.'
+                          : 'Awaiting Level 1 (Service In-charge) approval before Level 2 review can begin.'}
+                      </span>
+                    </div>
+                  )}
+
+                  {effectiveApproval.level2.actionBy && (
+                    <div className="approval-meta-info">
+                      <span>By: <strong>{effectiveApproval.level2.actionBy}</strong>{effectiveApproval.level2.actionByRole ? ` (${effectiveApproval.level2.actionByRole})` : ''}</span>
+                      {effectiveApproval.level2.actionAt && (
+                        <span>At: {effectiveApproval.level2.actionAt.replace('T', ' ').substring(0, 19)}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="form-field">
+                    <span className="field-label">Level 2 Remarks</span>
+                    <textarea
+                      rows={2}
+                      value={level2RemarksInput}
+                      onChange={e => setLevel2RemarksInput(e.target.value)}
+                      placeholder="Import & Export In-charge clearance remarks..."
+                      disabled={!effectiveApproval.canProceedToLevel2 || !canApproveLevel2}
+                      className={(!effectiveApproval.canProceedToLevel2 || !canApproveLevel2) ? 'field-locked' : ''}
+                    />
+                  </label>
+
+                  <div className="approval-level-actions">
+                    <button
+                      type="button"
+                      className={`btn-inline-approve ${(!effectiveApproval.canProceedToLevel2 || !canApproveLevel2) ? 'btn-disabled' : ''}`}
+                      onClick={() => handleSequentialApproval(2, 'Approved')}
+                      disabled={!effectiveApproval.canProceedToLevel2 || !canApproveLevel2}
+                      title={
+                        !effectiveApproval.canProceedToLevel2
+                          ? 'Level 1 Service In-charge approval required first'
+                          : !canApproveLevel2
+                          ? 'Import & Export In-charge approval rights required'
+                          : 'Approve as Import & Export In-charge'
+                      }
+                    >
+                      <Check size={13} /> Approve (Level 2)
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-inline-approve btn-reject-inline ${(!effectiveApproval.canProceedToLevel2 || !canApproveLevel2) ? 'btn-disabled' : ''}`}
+                      onClick={() => handleSequentialApproval(2, 'Rejected')}
+                      disabled={!effectiveApproval.canProceedToLevel2 || !canApproveLevel2}
+                      title={
+                        !effectiveApproval.canProceedToLevel2
+                          ? 'Level 1 Service In-charge approval required first'
+                          : !canApproveLevel2
+                          ? 'Import & Export In-charge approval rights required'
+                          : 'Reject at Level 2'
+                      }
+                    >
+                      <XCircle size={13} /> Reject (Level 2)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* APPROVAL HISTORY */}
+              <div className="approval-history-block">
+                <span className="field-label">Approval History ({(c.approvalHistory || []).length})</span>
+                {(!c.approvalHistory || c.approvalHistory.length === 0) ? (
+                  <p className="approval-history-empty">No approval actions recorded yet.</p>
+                ) : (
+                  <ul className="approval-history-list">
+                    {c.approvalHistory.map(h => (
+                      <li key={h.id} className="approval-history-item">
+                        <strong>L{h.level} ({h.levelName}): {h.action}</strong>
+                        <span> · {h.performedBy} ({h.performedByRole})</span>
+                        <span> · {h.timestamp.replace('T', ' ').substring(0, 19)}</span>
+                        {h.remarks && <em> — "{h.remarks}"</em>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </fieldset>
   );
@@ -2026,9 +2625,16 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     : 'w'
                 }
               />
-              {c.approvalStatus === 'Approved' && (
-                <span className="status-badge-approved">✓ QA Approved</span>
-              )}
+              <StatusBadge
+                status={effectiveApproval.currentStage}
+                type={
+                  effectiveApproval.currentStage.includes('Rejected')
+                    ? 'bad'
+                    : effectiveApproval.isFullyApproved
+                    ? 'ok'
+                    : 'w'
+                }
+              />
             </div>
             <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
             <p className="claim-sub">
@@ -2048,21 +2654,6 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               <FileText size={16} />
               <span>Claims Sheet</span>
             </button>
-            {c.approvalStatus !== 'Approved' && (
-              <button 
-                type="button" 
-                className={`secondary-btn approve-btn ${!canApproveClaim ? 'btn-disabled' : ''}`} 
-                onClick={() => {
-                  if (canApproveClaim) handleApproveClaim();
-                  else alert('Insufficient Privileges: Claim Approval (claim:approve) permission required.');
-                }}
-                disabled={!canApproveClaim}
-                title={canApproveClaim ? "Authorize Technical & Warranty Approval" : "Claim Approval (claim:approve) permission required"}
-              >
-                {!canApproveClaim ? <Lock size={15} /> : <Award size={16} />}
-                <span>Approve Claim</span>
-              </button>
-            )}
             <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
             <button type="button" className="primary-btn" onClick={save}>
               <Save size={16} />
@@ -2139,14 +2730,15 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               </section>
 
-              {/* TIER 2: MIDDLE SECTION — PRODUCT & DEFECT DETAILS TABLE (ERP PRODUCT TABLE) */}
-              <section className="erp-products-section" aria-label="Itemized Defect Parts and Evidence">
+              {/* TIER 2: MIDDLE SECTION — ITEMIZED DEFECT AUDIT TABLE */}
+              <section className="erp-products-section" aria-label="Itemized Defect Audit">
                 {renderPartManagerSection()}
               </section>
 
               {/* TIER 3: BOTTOM SECTION — SUPPORTING WORKFLOW SECTIONS (ERP SIDE-BY-SIDE PANELS) */}
               <section className="erp-supporting-grid" aria-label="Workflow and Supporting Sections">
                 <div className="erp-supporting-col-left">
+                  {renderApprovalWorkflowSection()}
                   {renderOemSection()}
                   {renderInterimSection()}
                   {renderMovementSection()}
@@ -2171,8 +2763,8 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {renderPartManagerSection()}
                 </>
               )}
-              {activeTabSection === "parts" && renderPartManagerSection()}
               {activeTabSection === "commercial" && renderCommercialInvoiceSection()}
+              {activeTabSection === "approval" && renderApprovalWorkflowSection()}
               {activeTabSection === "oem" && renderOemSection()}
               {activeTabSection === "interim" && renderInterimSection()}
               {activeTabSection === "movement" && (
