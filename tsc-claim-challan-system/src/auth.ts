@@ -283,6 +283,52 @@ export function canEditStoreSection(user: AppUser | null | undefined): boolean {
   return team === 'Store Team' || team === 'Management/Admin' || user.role === 'Admin/ERP';
 }
 
+/**
+ * Level 1 Approval — Service In-charge authorization.
+ * Permitted for active users with 'claim:approve' who act in Service Team or Management/Admin
+ * (excluding dedicated Import & Export designations unless Admin/ERP).
+ */
+export function canApproveServiceIncharge(user: AppUser | null | undefined): boolean {
+  if (!user || user.status === 'Inactive') return false;
+  if (user.role === 'Admin/ERP') return true;
+  if (!user.permissions.includes('claim:approve')) return false;
+
+  const des = (user.designation || '').toLowerCase();
+  const isImportExportOnly = des.includes('import') || des.includes('export');
+  if (isImportExportOnly && !des.includes('service')) return false;
+
+  const team = getUserTeam(user);
+  return (
+    team === 'Service Team' ||
+    team === 'Management/Admin' ||
+    user.role === 'Branch Manager' ||
+    des.includes('service')
+  );
+}
+
+/**
+ * Level 2 Approval — Import & Export In-charge authorization.
+ * Permitted for active Admin/ERP superusers or authorized Import & Export / Input Team reviewers.
+ */
+export function canApproveImportExportIncharge(user: AppUser | null | undefined): boolean {
+  if (!user || user.status === 'Inactive') return false;
+  if (user.role === 'Admin/ERP') return true;
+
+  const des = (user.designation || '').toLowerCase();
+  const isImportExportDes = des.includes('import') || des.includes('export');
+  const team = getUserTeam(user);
+
+  if (isImportExportDes) {
+    return (
+      user.permissions.includes('claim:approve') ||
+      user.permissions.includes('oem:manage') ||
+      user.permissions.includes('finance:manage')
+    );
+  }
+
+  return user.permissions.includes('claim:approve') && team === 'Input Team';
+}
+
 // Default master administrator
 export const DEFAULT_ADMIN_USER: AppUser = {
   id: 'usr-admin-001',
@@ -364,6 +410,14 @@ export function generateInitialUsers(): AppUser[] {
         role = 'Admin/ERP';
         designation = 'ERP System Administrator';
         team = 'Management/Admin';
+      } else if (i === 5) {
+        role = 'Service/Claim User';
+        designation = 'Service In-charge';
+        team = 'Service Team';
+      } else if (i === 6) {
+        role = 'Service/Claim User';
+        designation = 'Import & Export In-charge';
+        team = 'Input Team';
       } else if (i % 4 === 0) {
         role = 'Service/Claim User';
         designation = 'Central Stores & Logistics Officer';
@@ -385,6 +439,13 @@ export function generateInitialUsers(): AppUser[] {
       // Deactivate ~7 users to test inactive account controls
       const isInactive = empCounter === 25 || empCounter === 52 || empCounter === 88 || empCounter === 114 || empCounter === 139;
 
+      const permissions = [...ROLE_DEFAULT_PERMISSIONS[role]];
+      if (i === 5 || i === 6) {
+        if (!permissions.includes('claim:approve')) {
+          permissions.push('claim:approve');
+        }
+      }
+
       users.push({
         id: `usr-${prefix.toLowerCase()}-${String(i).padStart(3, '0')}`,
         employeeId: empId,
@@ -395,7 +456,7 @@ export function generateInitialUsers(): AppUser[] {
         branch,
         status: isInactive ? 'Inactive' : 'Active',
         team,
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[role]],
+        permissions,
         designation,
         createdAt: '2025-02-15'
       });

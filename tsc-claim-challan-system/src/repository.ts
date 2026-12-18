@@ -1,4 +1,4 @@
-import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges, buildAutomatedStatusHistoryEntry } from './domain';
+import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges, buildAutomatedStatusHistoryEntry, getEffectiveApprovalState } from './domain';
 import { AppUser, generateInitialUsers, DEFAULT_ADMIN_USER } from './auth';
 
 export interface Repository {
@@ -65,9 +65,8 @@ export class MockRepository implements Repository {
   }
 
   async saveClaim(c: Claim, currentUser?: AppUser): Promise<void> {
-    // Keep scalar fields in sync with primary part
+    // Keep scalar qty summed from parts; keep Customer/Product partNo independent from Itemized Defect Audit (Change 2)
     if (c.parts && c.parts.length > 0) {
-      c.partNo = c.parts[0]?.partNo || c.partNo;
       c.description = c.parts[0]?.description || c.description;
       c.qty = c.parts.reduce((sum, p) => sum + (Number(p.qty) || 0), 0);
     }
@@ -84,6 +83,10 @@ export class MockRepository implements Repository {
       }
       claimToSave = validation.sanitized;
     } else {
+      const effective = getEffectiveApprovalState(claimToSave);
+      if (!effective.canProceedToLevel2 && claimToSave.importExportApproval?.status && claimToSave.importExportApproval.status !== 'Pending') {
+        throw new Error('Sequential Approval Violation: Level 1 (Service In-charge) approval is mandatory before Import & Export In-charge approval.');
+      }
       const auto = computeAutoFields(claimToSave);
       claimToSave = {
         ...claimToSave,

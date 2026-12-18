@@ -107,6 +107,7 @@ export function PartManager({
       description: '',
       qty: 1,
       remarks: '',
+      technicalDetails: '',
       images: []
     };
     onChangeParts([...parts, newPart]);
@@ -196,6 +197,7 @@ export function PartManager({
               <th>Description / Defect Symptoms</th>
               <th style={{ width: '90px' }}>Qty <strong className="req">*</strong></th>
               <th style={{ minWidth: '280px' }}>Part-Wise Evidence Images</th>
+              <th style={{ minWidth: '210px' }}>Technical Details</th>
               {!disabled && <th style={{ width: '60px', textAlign: 'center' }}>Action</th>}
             </tr>
           </thead>
@@ -325,6 +327,19 @@ export function PartManager({
                         )}
                       </div>
                     </div>
+                  </td>
+
+                  {/* PART-WISE TECHNICAL DETAILS (Change 4) */}
+                  <td className="td-technical-details">
+                    <textarea
+                      rows={2}
+                      className="form-input part-technical-input"
+                      placeholder="Technical details & defect observation for this part..."
+                      value={p.technicalDetails ?? ''}
+                      onChange={e => handleUpdatePart(p.id, 'technicalDetails', e.target.value)}
+                      disabled={disabled}
+                      aria-label={`Technical Details for Sr. No. ${p.srNo || idx + 1}`}
+                    />
                   </td>
 
                   {/* REMOVE PART ACTION */}

@@ -43,20 +43,28 @@ export function DocumentVault({ claim, documents, onAddDocument }: DocumentVault
   };
 
   const handleView = (doc: ClaimDocument) => {
-    if (doc.documentType === 'PART_IMAGE' && doc.fileUrl) {
-      const w = window.open('');
-      if (w) {
-        w.document.write(`
-          <html>
-            <head><title>${doc.fileName}</title></head>
-            <body style="margin:0;padding:24px;background:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;color:#f8fafc;">
-              <h3 style="margin-bottom:8px;">${doc.fileName}</h3>
-              <p style="font-size:12px;color:#94a3b8;margin-bottom:16px;">Sr. No. ${doc.srNo || 1} · Part: ${doc.partNo || 'Defect Evidence'} · Uploaded by ${doc.uploadedBy}</p>
-              <img src="${doc.fileUrl}" style="max-width:90%;max-height:80vh;object-fit:contain;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.5);" alt="${doc.fileName}" />
-            </body>
-          </html>
-        `);
+    if (doc.fileUrl) {
+      const isImageDoc =
+        doc.documentType === 'PART_IMAGE' ||
+        doc.documentType === 'MACHINE_LABEL_IMAGE' ||
+        doc.fileUrl.startsWith('data:image/');
+      if (isImageDoc) {
+        const w = window.open('');
+        if (w) {
+          w.document.write(`
+            <html>
+              <head><title>${doc.fileName}</title></head>
+              <body style="margin:0;padding:24px;background:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;color:#f8fafc;">
+                <h3 style="margin-bottom:8px;">${doc.fileName}</h3>
+                <p style="font-size:12px;color:#94a3b8;margin-bottom:16px;">${formatDocType(doc.documentType)} · Uploaded by ${doc.uploadedBy}</p>
+                <img src="${doc.fileUrl}" style="max-width:90%;max-height:80vh;object-fit:contain;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.5);" alt="${doc.fileName}" />
+              </body>
+            </html>
+          `);
+        }
+        return;
       }
+      viewPdf(doc.fileUrl);
       return;
     }
     try {
@@ -69,7 +77,7 @@ export function DocumentVault({ claim, documents, onAddDocument }: DocumentVault
   };
 
   const handleDownload = (doc: ClaimDocument) => {
-    if (doc.documentType === 'PART_IMAGE' && doc.fileUrl) {
+    if (doc.fileUrl) {
       const a = document.createElement('a');
       a.href = doc.fileUrl;
       a.download = doc.fileName;
@@ -99,6 +107,9 @@ export function DocumentVault({ claim, documents, onAddDocument }: DocumentVault
       case 'CAPA_EVIDENCE': return 'ISO 9001 CAPA Sheet';
       case 'CLOSING_NOTE': return 'Claim Closing Certificate';
       case 'PART_IMAGE': return 'Part Defect Evidence Photo';
+      case 'MACHINE_LABEL_IMAGE': return 'Machine Rating Label Photo';
+      case 'MACHINE_INVOICE': return 'Commercial Invoice (Machine)';
+      case 'PART_INVOICE': return 'Commercial Invoice (Part)';
       default: return t.replace(/_/g, ' ');
     }
   };
@@ -260,6 +271,8 @@ export function DocumentVault({ claim, documents, onAddDocument }: DocumentVault
                   <option value="FINANCE_NOTE">Finance Clearance Note</option>
                   <option value="CAPA_EVIDENCE">CAPA Evidence / 5-Why</option>
                   <option value="CLOSING_NOTE">Closing Certificate</option>
+                  <option value="MACHINE_INVOICE">Commercial Invoice (Machine)</option>
+                  <option value="PART_INVOICE">Commercial Invoice (Part)</option>
                 </select>
               </label>
 
