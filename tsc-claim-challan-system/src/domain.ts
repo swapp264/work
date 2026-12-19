@@ -827,37 +827,7 @@ export function validate(c: Partial<Claim>, all: Claim[] = [], self?: string) {
     }
   }
 
-  for (const [k, m] of [
-    ['callNo', 'Call No. is required'],
-    ['callDate', 'Call Date is required'],
-    ['claimDate', 'Claim Date is required'],
-    ['claimNo', 'Claim No. is required'],
-    ['customerName', 'Customer Name is required'],
-    ['serialNo', 'Serial No. is required'],
-    ['partNo', 'Part name / description is required'],
-    ['category', 'Claim Category is required'],
-    ['importInvoiceNo', 'Import Invoice Number is required'],
-    ['importInvoiceDate', 'Import Invoice Date is required']
-  ] as const) {
-    if (!c[k] || (typeof c[k] === 'string' && !(c[k] as string).trim())) e[k] = m;
-  }
-
-  // Validate individual parts if provided
-  if (c.parts && c.parts.length > 0) {
-    c.parts.forEach((p, idx) => {
-      const label = `Sr. No. ${p.srNo || idx + 1}`;
-      if (!p.partNo || !p.partNo.trim()) {
-        e[`part_${p.id}_partNo`] = `${label}: Part No. is required`;
-      }
-      if (p.qty === undefined || !(Number(p.qty) > 0) || !Number.isFinite(Number(p.qty))) {
-        e[`part_${p.id}_qty`] = `${label}: Quantity must be greater than 0`;
-      }
-    });
-  }
-
-  if (c.qty !== undefined && (!(Number(c.qty) > 0) || !Number.isFinite(Number(c.qty)))) {
-    e.qty = 'Quantity must be greater than 0';
-  }
+  // Non-mandatory integrity validations (duplicate claimNo & chronological dates when provided)
   if (c.claimNo && all.some(x => x.id !== self && x.claimNo.toLowerCase() === c.claimNo!.toLowerCase())) {
     e.claimNo = 'Duplicate Claim No.';
   }
@@ -869,9 +839,6 @@ export function validate(c: Partial<Claim>, all: Claim[] = [], self?: string) {
   }
   if (c.challanDate && c.customerReceiptDate && c.customerReceiptDate < c.challanDate) {
     e.customerReceiptDate = 'Customer Receipt Date cannot precede Challan Date';
-  }
-  if (c.turelNewPartOutward === 'Y' && !c.oemClaimNo) {
-    e.turelNewPartOutward = 'OEM-first control: OEM Claim No. is mandatory before replacement outward';
   }
   return e;
 }

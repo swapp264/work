@@ -193,9 +193,9 @@ export function PartManager({
           <thead>
             <tr>
               <th style={{ width: '60px' }}>Sr. No.</th>
-              <th style={{ width: '180px' }}>Part No. / Code <strong className="req">*</strong></th>
+              <th style={{ width: '180px' }}>Part No. / Code</th>
               <th>Description / Defect Symptoms</th>
-              <th style={{ width: '90px' }}>Qty <strong className="req">*</strong></th>
+              <th style={{ width: '90px' }}>Qty</th>
               <th style={{ minWidth: '280px' }}>Part-Wise Evidence Images</th>
               <th style={{ minWidth: '210px' }}>Technical Details</th>
               {!disabled && <th style={{ width: '60px', textAlign: 'center' }}>Action</th>}
