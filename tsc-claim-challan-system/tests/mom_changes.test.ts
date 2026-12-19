@@ -188,6 +188,25 @@ describe('WE Application — 9 MoM Changes', () => {
       expect(loaded.parts?.[0].technicalDetails).toBe('Pin bent');
     });
 
+    it('allows saving claims with all previously mandatory fields left blank', () => {
+      const emptyClaim: Partial<Claim> = {
+        callNo: '',
+        callDate: '',
+        claimDate: '',
+        claimNo: '',
+        customerName: '',
+        serialNo: '',
+        partNo: '',
+        category: undefined,
+        importInvoiceNo: '',
+        importInvoiceDate: '',
+        oemClaimNo: '',
+        turelNewPartOutward: 'Y',
+        parts: [{ id: 'p-blank', srNo: 1, partNo: '', description: '', qty: 0 }]
+      };
+      expect(validate(emptyClaim)).toEqual({});
+    });
+
     it('Change 7: enforces permission separation and strict Level 1 -> Level 2 sequential workflow', async () => {
       expect(canApproveServiceIncharge(serviceInchargeUser)).toBe(true);
       expect(canApproveImportExportIncharge(serviceInchargeUser)).toBe(false);
@@ -383,6 +402,7 @@ describe('WE Application — 9 MoM Changes', () => {
       expect(fieldLabels.some(l => l.includes('Technical Approval Status'))).toBe(false);
       expect(container.textContent).not.toContain('Approve Now');
       expect(container.textContent).not.toContain('QA Approved');
+      expect(container.querySelectorAll('.req')).toHaveLength(0);
 
       // Change 1: Claim Against dropdown + conditional Other field
       const claimAgainstSelect = Array.from(container.querySelectorAll('select')).find(s =>

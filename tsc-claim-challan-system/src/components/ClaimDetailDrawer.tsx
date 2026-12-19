@@ -595,7 +595,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
 
     const claimToSave = teamValidation.sanitized;
 
-    // 2. Validate required business fields
+    // 2. Validate claim integrity fields (dates, uniqueness) without mandatory field locks
     const e = validate(claimToSave, allClaims, claimToSave.id);
     setErr(e);
     if (Object.keys(e).length > 0) {
@@ -864,7 +864,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               </legend>
               <div className="form-grid-3">
                 <label className="form-field">
-                  <span className="field-label">Claim Against <strong className="req">*</strong></span>
+                  <span className="field-label">Claim Against</span>
                   <select
                     value={normalizeClaimAgainstOption(c.claimAgainst)}
                     onChange={e => handleClaimAgainstChange(e.target.value as ClaimAgainstOption)}
@@ -891,7 +891,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </label>
                 )}
                 <label className="form-field">
-                  <span className="field-label">Call No. <strong className="req">*</strong></span>
+                  <span className="field-label">Call No.</span>
                   <input 
                     type="text" 
                     value={c.callNo} 
@@ -903,7 +903,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.callNo && <small className="field-error">{err.callNo}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Call Date <strong className="req">*</strong></span>
+                  <span className="field-label">Call Date</span>
                   <input 
                     type="date" 
                     value={c.callDate} 
@@ -914,7 +914,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.callDate && <small className="field-error">{err.callDate}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Claim Date <strong className="req">*</strong></span>
+                  <span className="field-label">Claim Date</span>
                   <input 
                     type="date" 
                     value={c.claimDate} 
@@ -925,7 +925,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.claimDate && <small className="field-error">{err.claimDate}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Branch <strong className="req">*</strong></span>
+                  <span className="field-label">Branch</span>
                   <select 
                     value={c.branch || currentUser.branch || 'Mumbai HO'} 
                     onChange={e => handleUpdateNumberingField('branch', e.target.value)}
@@ -936,7 +936,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </select>
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Brand <strong className="req">*</strong></span>
+                  <span className="field-label">Brand</span>
                   <input 
                     type="text" 
                     list="brand-catalog-list"
@@ -956,7 +956,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.brand && <small className="field-error">{err.brand}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Financial Year <strong className="req">*</strong></span>
+                  <span className="field-label">Financial Year</span>
                   <select 
                     value={c.financialYear || getFinancialYear(c.claimDate)} 
                     onChange={e => handleUpdateNumberingField('financialYear', e.target.value)}
@@ -980,7 +980,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.claimNo && <small className="field-error">{err.claimNo}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Claim Category <strong className="req">*</strong></span>
+                  <span className="field-label">Claim Category</span>
                   <select 
                     value={c.category} 
                     onChange={e => set('category', e.target.value as any)}
@@ -1008,7 +1008,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
               </legend>
               <div className="form-grid-2">
                 <label className="form-field">
-                  <span className="field-label">Customer Name <strong className="req">*</strong></span>
+                  <span className="field-label">Customer Name</span>
                   <input 
                     type="text" 
                     value={c.customerName} 
@@ -1031,7 +1031,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   />
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Serial No. <strong className="req">*</strong></span>
+                  <span className="field-label">Serial No.</span>
                   <input 
                     type="text" 
                     value={c.serialNo} 
@@ -1043,7 +1043,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   {err.serialNo && <small className="field-error">{err.serialNo}</small>}
                 </label>
                 <label className="form-field">
-                  <span className="field-label">Part name / description <strong className="req">*</strong></span>
+                  <span className="field-label">Part name / description</span>
                   <input 
                     type="text" 
                     value={c.partNo} 
@@ -1215,7 +1215,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </div>
                   <div className="form-grid-3">
                     <label className="form-field">
-                      <span className="field-label">Import Invoice No. (Machine) <strong className="req">*</strong></span>
+                      <span className="field-label">Import Invoice No. (Machine)</span>
                       <input 
                         type="text" 
                         value={c.importInvoiceNo} 
@@ -1227,7 +1227,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                       {err.importInvoiceNo && <small className="field-error">{err.importInvoiceNo}</small>}
                     </label>
                     <label className="form-field">
-                      <span className="field-label">Import Invoice Date <strong className="req">*</strong></span>
+                      <span className="field-label">Import Invoice Date</span>
                       <input 
                         type="date" 
                         value={c.importInvoiceDate} 
@@ -2638,7 +2638,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
             </div>
             <h2 className="claim-heading">{c.claimNo || 'New Claim Filing'}</h2>
             <p className="claim-sub">
-              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in required call & component details below.'}
+              {c.customerName ? `${c.customerName} · Call No: ${c.callNo || 'N/A'}` : 'Fill in call & component details below.'}
             </p>
           </div>
           <div className="header-actions">

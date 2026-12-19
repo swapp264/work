@@ -434,8 +434,8 @@ describe('TSC Claim Challan Management System Business Rules & Ledger', () => {
   it('17. Failed operations do not create false ledger events', async () => {
     const repo = new MockRepository();
     const invalidClaim: Partial<Claim> = {
-      callNo: '',
-      claimNo: ''
+      callDate: '2026-09-10',
+      claimDate: '2026-09-01'
     };
     const errors = validate(invalidClaim);
     expect(Object.keys(errors).length).toBeGreaterThan(0);
@@ -1013,24 +1013,24 @@ describe('TSC 5 Requested Changes - Validation, Numbering & Workflow Controls', 
     });
   });
 
-  // Change 2: Mandatory Import Invoice Fields
-  describe('Change 2: Make Import Invoice Fields Mandatory', () => {
-    it('2.1 Fails validation if Import Invoice Number is missing', () => {
+  // Change 2: Optional Import Invoice Fields (mandatory requirement removed)
+  describe('Change 2: Make Import Invoice Fields Optional', () => {
+    it('2.1 Passes validation even if Import Invoice Number is missing', () => {
       const claimWithoutInvNo = {
         ...sampleClaim,
         importInvoiceNo: ''
       };
       const errors = validate(claimWithoutInvNo);
-      expect(errors.importInvoiceNo).toBe('Import Invoice Number is required');
+      expect(errors.importInvoiceNo).toBeUndefined();
     });
 
-    it('2.2 Fails validation if Import Invoice Date is missing', () => {
+    it('2.2 Passes validation even if Import Invoice Date is missing', () => {
       const claimWithoutInvDate = {
         ...sampleClaim,
         importInvoiceDate: ''
       };
       const errors = validate(claimWithoutInvDate);
-      expect(errors.importInvoiceDate).toBe('Import Invoice Date is required');
+      expect(errors.importInvoiceDate).toBeUndefined();
     });
 
     it('2.3 Passes validation when both Import Invoice Number and Date are provided', () => {
@@ -1138,18 +1138,18 @@ describe('TSC 5 Requested Changes - Validation, Numbering & Workflow Controls', 
       });
     });
 
-    it('still validates unrelated fields normally', () => {
+    it('still validates date chronology normally without mandatory qty locks', () => {
       const invalidClaim: Claim = {
         ...sampleClaim,
         oemClaimNo: '',
         interimOption: 'A',
-        qty: 0, // Should fail
+        qty: 0,
         callDate: '2026-09-10',
         claimDate: '2026-09-01' // Claim precedes call - should fail
       };
       const errors = validate(invalidClaim);
       expect(errors.interimOption).toBeUndefined();
-      expect(errors.qty).toBe('Quantity must be greater than 0');
+      expect(errors.qty).toBeUndefined();
       expect(errors.claimDate).toBe('Claim Date cannot precede Call Date');
     });
   });
