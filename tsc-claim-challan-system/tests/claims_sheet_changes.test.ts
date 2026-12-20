@@ -275,6 +275,20 @@ describe('Claims Sheet PDF & Section 4 Field Placement Changes', () => {
     expect(inputEdit.sanitized.customerAddress).toBe(orig.customerAddress);
     expect(inputEdit.sanitized.problemDescription).toBe(orig.problemDescription);
   });
+
+  it('maps claim.initiator to Initiator cell in Claims Sheet PDF without hardcoded Varun Patil', () => {
+    const claim = makeClaim({ initiator: 'Rohan Kulkarni' });
+    generateClaimsApplicationSheet(claim);
+
+    expect(textCalls.some(c => c.text === 'Rohan Kulkarni')).toBe(true);
+    expect(textCalls.some(c => c.text.includes('Varun Patil'))).toBe(false);
+
+    // Without initiator or approvedBy, gracefully shows dash instead of hardcoded name
+    textCalls.length = 0;
+    const legacyNoInitiator = makeClaim({ initiator: undefined, approvedBy: undefined });
+    generateClaimsApplicationSheet(legacyNoInitiator);
+    expect(textCalls.some(c => c.text.includes('Varun Patil'))).toBe(false);
+  });
 });
 
 describe('ClaimDetailDrawer UI — Address of Customer & Problem Description Persistence', () => {
@@ -383,6 +397,65 @@ describe('ClaimDetailDrawer UI — Address of Customer & Problem Description Per
     // Itemized Defect Audit remains untouched & independent
     expect(reopened.parts?.[0].description).toBe('Servo Motor Assembly');
     expect(reopened.parts?.[0].technicalDetails).toBe('Stator winding resistance out of spec');
+
+    vi.restoreAllMocks();
+  });
+
+  it('auto-fills Initiator with current user on new claim, allows manual editing, and persists after save', async () => {
+    const newBlankClaim = makeClaim({
+      id: 'clm-new-init',
+      claimNo: '',
+      initiator: undefined
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(AuthProvider, {
+          repo,
+          children: React.createElement(ClaimDetailDrawer, {
+            initial: newBlankClaim,
+            config: DEFAULT_CONFIG,
+            allClaims: [],
+            onClose: () => {},
+            onSave: async (cl: Claim) => {
+              await repo.saveClaim(cl, DEFAULT_ADMIN_USER);
+            },
+            repo
+          })
+        })
+      );
+    });
+
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 25));
+    });
+
+    const initiatorInput = container.querySelector('[data-testid="initiator-field"] input') as HTMLInputElement;
+    expect(initiatorInput.value).toBe(DEFAULT_ADMIN_USER.name);
+
+    const setInputVal = (el: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    await act(async () => {
+      setInputVal(initiatorInput, 'Amir Shaikh');
+    });
+
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Save Changes')
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      saveBtn.click();
+      await new Promise(r => setTimeout(r, 25));
+    });
+
+    const saved = (await repo.claims()).find(c => c.id === 'clm-new-init')!;
+    expect(saved.initiator).toBe('Amir Shaikh');
 
     vi.restoreAllMocks();
   });

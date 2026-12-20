@@ -438,6 +438,7 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const theme = getBrandTheme(claim.brand);
   const isTemplate =
+    !claim.initiator &&
     !claim.customerName &&
     !claim.customerAddress &&
     !claim.partNo &&
@@ -470,7 +471,7 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   doc.text('CUSTOMER & DELIVERY DETAILS', 17, sec1Y + 3.8);
 
   const t1Y = sec1Y + 5.2;
-  const initiator = isTemplate ? '' : (claim.approvedBy || event?.performedBy || 'Varun Patil');
+  const initiator = isTemplate ? '' : (claim.initiator?.trim() || event?.performedBy || claim.approvedBy || '—');
   const issueDate = isTemplate ? '' : (formatDdMmYyyy(claim.claimDate || claim.callDate) || '12/08/2026');
   const customerName = isTemplate ? '' : (claim.customerName || '');
   const deliveryExFactory = isTemplate ? '' : 'Turel Sales Corporation — Mumbai';

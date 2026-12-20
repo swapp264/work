@@ -191,6 +191,7 @@ export interface DocumentItem {
 
 export interface Claim {
   id: string;
+  initiator?: string;
   claimAgainst: string;
   claimAgainstOtherDetails?: string;
   callNo: string;
@@ -419,6 +420,7 @@ export function blockers(c: Claim) {
 
 // Section 1 — Service Team Only (Green / Pale Olive in Excel)
 export const SERVICE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
+  'initiator',
   'claimAgainst',
   'claimAgainstOtherDetails',
   'callNo',

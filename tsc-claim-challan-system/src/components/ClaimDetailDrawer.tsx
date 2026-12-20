@@ -75,7 +75,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     } else {
       base.claimAgainst = 'Service Call';
     }
-    // Auto-generate claim number on new claim filing
+    // Auto-generate claim number & default initiator on new claim filing
     if (!base.claimNo) {
       const branch = base.branch || currentUser.branch || 'Mumbai HO';
       const brand = base.brand || 'Vibemac';
@@ -84,6 +84,11 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
       base.brand = brand;
       base.financialYear = fy;
       base.claimNo = generateNextClaimNumber(branch, brand, fy, allClaims);
+    }
+    if (!base.claimNo || !initial.claimNo) {
+      if (base.initiator === undefined && currentUser?.name) {
+        base.initiator = currentUser.name;
+      }
     }
     return base;
   });
@@ -990,6 +995,17 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
                   </select>
                   {err.category && <small className="field-error">{err.category}</small>}
+                </label>
+                <label className="form-field" data-testid="initiator-field">
+                  <span className="field-label">Initiator</span>
+                  <input
+                    type="text"
+                    value={c.initiator ?? ''}
+                    onChange={e => set('initiator', e.target.value)}
+                    placeholder="e.g. Swapnil Mote"
+                    disabled={!canEditService}
+                    className={!canEditService ? 'field-locked' : ''}
+                  />
                 </label>
               </div>
             </fieldset>

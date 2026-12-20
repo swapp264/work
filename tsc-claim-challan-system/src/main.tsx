@@ -28,6 +28,7 @@ const blankClaim = (performedByUser?: string, performedByRole?: string, userBran
   const fy = getFinancialYear();
   return {
     id: crypto.randomUUID(),
+    initiator: performedByUser || '',
     claimAgainst: 'Service Call',
     claimAgainstOtherDetails: '',
     callNo: '',
