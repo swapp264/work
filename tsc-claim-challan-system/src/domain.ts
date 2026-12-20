@@ -201,10 +201,12 @@ export interface Claim {
   financialYear?: string;
   brand: string;
   customerName: string;
+  customerAddress?: string;
   model: string;
   serialNo: string;
   partNo: string;
   description: string;
+  problemDescription?: string;
   qty: number;
   machineLabelImage?: ClaimLabelImage;
   parts?: ClaimPart[];
@@ -427,10 +429,12 @@ export const SERVICE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'financialYear',
   'brand',
   'customerName',
+  'customerAddress',
   'model',
   'serialNo',
   'partNo',
   'description',
+  'problemDescription',
   'qty',
   'machineLabelImage',
   'parts',

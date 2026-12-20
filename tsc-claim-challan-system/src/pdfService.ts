@@ -234,6 +234,15 @@ function formatDdMmYyyy(dateStr?: string): string {
 }
 
 function getCustomerAddressLines(claim: Claim): string[] {
+  if (claim.customerAddress && claim.customerAddress.trim()) {
+    return claim.customerAddress
+      .split(/\r?\n/)
+      .map(line => line.trimEnd())
+      .filter((line, idx, arr) => line.length > 0 || (idx > 0 && idx < arr.length - 1));
+  }
+  if (claim.customerAddress !== undefined) {
+    return [];
+  }
   if (claim.customerName && claim.customerName.toUpperCase().includes('AQUA')) {
     return [
       'Unit No. 20, Bharat Silk Mill Compound, L.B.S. Marg,',
@@ -259,6 +268,19 @@ function getCustomerAddressLines(claim: Claim): string[] {
     'Near Phoenix Market City, Kamani, Kurla (West),',
     'Mumbai, Maharashtra, 400070, India'
   ];
+}
+
+function wrapLinesToPdfWidth(doc: jsPDF, lines: string[], maxWidth: number): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!line.trim()) {
+      out.push('');
+    } else {
+      const wrapped = doc.splitTextToSize(line, maxWidth) as string[];
+      out.push(...wrapped);
+    }
+  }
+  return out;
 }
 
 function drawSheetTopHeader(doc: jsPDF, theme: BrandTheme) {
@@ -415,7 +437,14 @@ function formatPhotoCaption(item: { srNo: number; partNo: string; caption: strin
 export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent): GeneratedPdfResult {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const theme = getBrandTheme(claim.brand);
-  const isTemplate = !claim.customerName && !claim.partNo && (!claim.parts || claim.parts.length === 0);
+  const isTemplate =
+    !claim.customerName &&
+    !claim.customerAddress &&
+    !claim.partNo &&
+    !claim.problemDescription &&
+    !claim.importInvoiceNo &&
+    !claim.partImportInvoiceNo &&
+    (!claim.parts || claim.parts.length === 0);
 
   // 1. TOP HEADER & DIVIDER
   drawSheetTopHeader(doc, theme);
@@ -443,11 +472,29 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   const t1Y = sec1Y + 5.2;
   const initiator = isTemplate ? '' : (claim.approvedBy || event?.performedBy || 'Varun Patil');
   const issueDate = isTemplate ? '' : (formatDdMmYyyy(claim.claimDate || claim.callDate) || '12/08/2026');
-  const customerName = isTemplate ? '' : (claim.customerName || 'AQUA');
+  const customerName = isTemplate ? '' : (claim.customerName || '');
   const deliveryExFactory = isTemplate ? '' : 'Turel Sales Corporation — Mumbai';
-  const invoiceNumber = isTemplate ? '' : (claim.turelTaxInvoiceNo || claim.importInvoiceNo || '');
+  const machineImportInvoiceNo = isTemplate ? '' : (claim.importInvoiceNo?.trim() || '—');
+  const partImportInvoiceNo = isTemplate ? '' : (claim.partImportInvoiceNo?.trim() || '—');
   const deliveryTo = isTemplate ? '' : 'Turel Sales Corporation — Mumbai';
-  const addressLines = isTemplate ? ['', '', ''] : getCustomerAddressLines(claim);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.0);
+  const rawInvoiceLines = isTemplate
+    ? ['Import Invoice No. (Machine):', 'Part Import Invoice No.:']
+    : [
+        `Import Invoice No. (Machine): ${machineImportInvoiceNo}`,
+        `Part Import Invoice No.: ${partImportInvoiceNo}`
+      ];
+  const invoiceLines = wrapLinesToPdfWidth(doc, rawInvoiceLines, 53);
+
+  doc.setFontSize(7.5);
+  const rawAddressLines = isTemplate ? ['', '', ''] : getCustomerAddressLines(claim);
+  const addressLines = isTemplate
+    ? ['', '', '']
+    : rawAddressLines.length > 0
+    ? wrapLinesToPdfWidth(doc, rawAddressLines, 87)
+    : ['—'];
 
   doc.setDrawColor(185, 195, 205);
   doc.setLineWidth(0.25);
@@ -466,8 +513,8 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   doc.text('Date of Issue', 102, curY + 3.8);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(initiator, 45, curY + 3.8);
-  doc.text(issueDate, 136, curY + 3.8);
+  doc.text(initiator, 45, curY + 3.8, { maxWidth: 53 });
+  doc.text(issueDate, 136, curY + 3.8, { maxWidth: 59 });
 
   // Row 2 (H: 5.6)
   curY += 5.6;
@@ -481,41 +528,51 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   doc.text('Delivery Ex-Factory', 102, curY + 3.8);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(customerName, 45, curY + 3.8);
-  doc.text(deliveryExFactory, 136, curY + 3.8);
+  doc.text(customerName, 45, curY + 3.8, { maxWidth: 53 });
+  doc.text(deliveryExFactory, 136, curY + 3.8, { maxWidth: 59 });
 
-  // Row 3 (H: 5.6)
+  // Row 3 (Invoice Number — vertically stacked Machine + Part Import Invoice Nos.)
   curY += 5.6;
-  doc.rect(15, curY, 182, 5.6, 'S');
-  doc.line(43, curY, 43, curY + 5.6);
-  doc.line(100, curY, 100, curY + 5.6);
-  doc.line(134, curY, 134, curY + 5.6);
+  const row3H = Math.max(9.8, invoiceLines.length * 3.5 + 2.8);
+  doc.rect(15, curY, 182, row3H, 'S');
+  doc.line(43, curY, 43, curY + row3H);
+  doc.line(100, curY, 100, curY + row3H);
+  doc.line(134, curY, 134, curY + row3H);
 
   doc.setFont('helvetica', 'bold');
-  doc.text('Invoice Number', 17, curY + 3.8);
-  doc.text('Delivery To', 102, curY + 3.8);
+  doc.setFontSize(7.5);
+  doc.text('Invoice Number', 17, curY + 4.0);
+  doc.text('Delivery To', 102, curY + 4.0);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(invoiceNumber, 45, curY + 3.8);
-  doc.text(deliveryTo, 136, curY + 3.8);
+  doc.setFontSize(7.0);
+  invoiceLines.forEach((line, idx) => {
+    doc.text(line, 45, curY + 3.6 + idx * 3.5);
+  });
+  doc.setFontSize(7.5);
+  doc.text(deliveryTo, 136, curY + 4.0, { maxWidth: 59 });
 
-  // Row 4 (H: 12.0)
-  curY += 5.6;
-  doc.rect(15, curY, 182, 12.0, 'S');
-  doc.line(43, curY, 43, curY + 12.0);
-  doc.line(134, curY, 134, curY + 12.0);
+  // Row 4 (Address of Customer — multiline wrapped & dynamic height)
+  curY += row3H;
+  const row4H = Math.max(12.0, addressLines.length * 3.6 + 3.4);
+  doc.rect(15, curY, 182, row4H, 'S');
+  doc.line(43, curY, 43, curY + row4H);
+  doc.line(134, curY, 134, curY + row4H);
 
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
   doc.text('Address of', 17, curY + 4.5);
   doc.text('Customer', 17, curY + 8.2);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(addressLines[0] || '', 45, curY + 3.8);
-  doc.text(addressLines[1] || '', 45, curY + 7.3);
-  doc.text(addressLines[2] || '', 45, curY + 10.8);
+  addressLines.forEach((line, idx) => {
+    if (line) {
+      doc.text(line, 45, curY + 3.8 + idx * 3.6);
+    }
+  });
 
   // 4. SECTION 2: MACHINE DETAILS
-  const sec2Y = curY + 12.0 + 3.2;
+  const sec2Y = curY + row4H + 3.2;
   doc.setFillColor(...theme.primary);
   doc.rect(15, sec2Y, 182, 5.2, 'F');
   doc.setFont('helvetica', 'bold');
@@ -586,7 +643,23 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   }
 
   // 5. SECTION 3: PROBLEM DESCRIPTION
-  const sec3Y = trY + 3.2;
+  let sec3Y = trY + 3.2;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  const savedProblemDesc = (claim.problemDescription || '').trim();
+  const problemLines = isTemplate
+    ? []
+    : savedProblemDesc
+    ? wrapLinesToPdfWidth(doc, savedProblemDesc.split(/\r?\n/), 174)
+    : ['No problem description recorded.'];
+  const letterBoxH = isTemplate ? 26.0 : Math.max(22.0, problemLines.length * 4.0 + 6.5);
+
+  if (sec3Y + 11.2 + letterBoxH > 280.0) {
+    doc.addPage();
+    drawSheetTopHeader(doc, theme);
+    sec3Y = 27.0;
+  }
+
   doc.setFillColor(...theme.primary);
   doc.rect(15, sec3Y, 182, 5.2, 'F');
   doc.setFont('helvetica', 'bold');
@@ -596,7 +669,7 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
 
   const subPrompt = isTemplate 
     ? 'Please explain the exact issue in the problem description. An example is provided below.'
-    : 'Please explain the exact issue in the problem description.';
+    : 'Overall machine problem reported by Service Team.';
 
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(7.5);
@@ -604,7 +677,6 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   doc.text(subPrompt, 15, sec3Y + 8.6);
 
   const letterBoxY = sec3Y + 11.2;
-  const letterBoxH = 26.0;
   doc.setDrawColor(185, 195, 205);
   doc.setFillColor(255, 255, 255);
   doc.rect(15, letterBoxY, 182, letterBoxH, 'FD');
@@ -625,24 +697,30 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
     doc.text('Our technician, [Technician Name], checked the machine and found that the [part/component] is not working.', 19, letterBoxY + 18.0, { maxWidth: 174 });
     doc.text('You are requested to dispatch the required [part] on an FOC basis.', 19, letterBoxY + 22.5, { maxWidth: 174 });
   } else {
-    const recipient = theme.iconType === 'vibemac' ? 'Mr. Giuliano' : `${theme.name} Claims Department`;
-    const cust = claim.customerName || 'AQUA';
-    const component = (claim.description || claim.partNo || 'pedal').toLowerCase();
-    const tech = claim.approvedBy || event?.performedBy || 'Mr. Amir';
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`Dear ${recipient},`, 19, letterBoxY + 5.2);
-
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Please note that we have installed a new machine at ${cust}. In that machine, the ${component} was not working.`, 19, letterBoxY + 10.5, { maxWidth: 174 });
-    doc.text(`Our technician, ${tech}, checked the machine and found that the ${component} is not working.`, 19, letterBoxY + 15.5, { maxWidth: 174 });
-    doc.text(`You are requested to dispatch the required ${component} on an FOC basis.`, 19, letterBoxY + 20.5, { maxWidth: 174 });
+    doc.setFont('helvetica', savedProblemDesc ? 'normal' : 'italic');
+    doc.setFontSize(7.6);
+    if (savedProblemDesc) {
+      doc.setTextColor(30, 41, 59);
+    } else {
+      doc.setTextColor(130, 140, 150);
+    }
+    problemLines.forEach((line, idx) => {
+      if (line) {
+        doc.text(line, 19, letterBoxY + 5.2 + idx * 4.0);
+      }
+    });
   }
 
   // 6. SECTION 4: SUPPORTING PHOTOS & PART-WISE MAPPING
-  const sec4Y = letterBoxY + letterBoxH + 3.5;
+  const photoW = 86;
+  const photoH = 54;
+  let sec4Y = letterBoxY + letterBoxH + 3.5;
+  if (sec4Y + 7.5 + photoH + 6.5 > 282.0) {
+    doc.addPage();
+    drawSheetTopHeader(doc, theme);
+    sec4Y = 27.0;
+  }
+
   doc.setFillColor(...theme.primary);
   doc.rect(15, sec4Y, 182, 5.2, 'F');
   doc.setFont('helvetica', 'bold');
@@ -676,8 +754,6 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
     });
   }
 
-  const photoW = 86;
-  const photoH = 54;
   const photoY = sec4Y + 7.5;
 
   if (mappedPhotos.length === 0) {

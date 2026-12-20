@@ -1030,6 +1030,17 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     className={!canEditService ? 'field-locked' : ''}
                   />
                 </label>
+                <label className="form-field span-2">
+                  <span className="field-label">Address of Customer</span>
+                  <textarea
+                    rows={2}
+                    value={c.customerAddress ?? ''}
+                    onChange={e => set('customerAddress', e.target.value)}
+                    placeholder="Enter customer street address, city, state, pincode..."
+                    disabled={!canEditService}
+                    className={!canEditService ? 'field-locked' : ''}
+                  />
+                </label>
                 <label className="form-field">
                   <span className="field-label">Serial No.</span>
                   <input 
@@ -1130,6 +1141,18 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   </div>
                   {labelUploadError && <small className="field-error">{labelUploadError}</small>}
                 </div>
+                {/* Change 3: Separate Problem Description Field (after machine details, before Itemized Defect Audit) */}
+                <label className="form-field span-2" data-testid="problem-description-field">
+                  <span className="field-label">Problem Description</span>
+                  <textarea
+                    rows={3}
+                    value={c.problemDescription ?? ''}
+                    onChange={e => set('problemDescription', e.target.value)}
+                    placeholder="Describe the overall problem reported with the machine..."
+                    disabled={!canEditService}
+                    className={!canEditService ? 'field-locked' : ''}
+                  />
+                </label>
               </div>
               {showLabelLightbox && c.machineLabelImage && (
                 <div className="image-lightbox-overlay" onClick={() => setShowLabelLightbox(false)}>
