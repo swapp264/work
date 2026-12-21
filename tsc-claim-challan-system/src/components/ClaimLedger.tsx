@@ -24,6 +24,7 @@ export function ClaimLedger({ claim, events, documents, currentStatus, isClosed 
     switch (type) {
       case 'CLAIM_CREATED': return FileText;
       case 'CLAIM_APPROVED': return CheckCircle2;
+      case 'CLAIM_SUBMITTED': return ShieldCheck;
       case 'OEM_CLAIM_RAISED': return Building2;
       case 'GRN_RECEIVED': return Truck;
       case 'CHALLAN_CREATED': return Truck;
@@ -49,6 +50,7 @@ export function ClaimLedger({ claim, events, documents, currentStatus, isClosed 
       case 'FINANCE_CLEARED': return 'Finance Cleared';
       case 'CAPA_RAISED': return 'CAPA Raised (ISO 9001)';
       case 'CLOSING_NOTE_CREATED': return 'Closing Note Created (4-Gate Closure)';
+      case 'CLAIM_SUBMITTED': return 'Claims Sheet PDF Reviewed & Submitted';
       default: return (type as string).replace(/_/g, ' ');
     }
   };

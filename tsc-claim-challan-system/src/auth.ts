@@ -329,6 +329,15 @@ export function canApproveImportExportIncharge(user: AppUser | null | undefined)
   return user.permissions.includes('claim:approve') && team === 'Input Team';
 }
 
+/**
+ * Final Claim Submission — authorized for active Admin/ERP or Level 1/Level 2 approvers.
+ */
+export function canSubmitApprovedClaim(user: AppUser | null | undefined): boolean {
+  if (!user || user.status === 'Inactive') return false;
+  if (user.role === 'Admin/ERP') return true;
+  return canApproveServiceIncharge(user) || canApproveImportExportIncharge(user);
+}
+
 // Default master administrator
 export const DEFAULT_ADMIN_USER: AppUser = {
   id: 'usr-admin-001',

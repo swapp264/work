@@ -80,6 +80,7 @@ export function Header({
           c.brand,
           c.model,
           c.category,
+          c.categoryOtherRemark,
           c.callNo
         ].join(' ').toLowerCase();
         return text.includes(query);
