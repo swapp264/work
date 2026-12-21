@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Claim, ClaimDocument, EVIDENCE_CHECKLIST } from '../domain';
+import { Claim, ClaimDocument, EVIDENCE_CHECKLIST, formatClaimCategoryDisplay } from '../domain';
 import { generateMilestonePdf, viewPdf, downloadPdf } from '../pdfService';
 import { 
   FileText, Eye, Download, Upload, CheckCircle2, 
@@ -140,7 +140,7 @@ export function DocumentVault({ claim, documents, onAddDocument }: DocumentVault
         <div className="checklist-header">
           <div className="chk-title-left">
             <ShieldCheck size={18} className="chk-icon" />
-            <strong>Category Evidence Compliance ({claim.category}):</strong>
+            <strong>Category Evidence Compliance ({formatClaimCategoryDisplay(claim)}):</strong>
           </div>
           <span className="chk-count">
             {requiredEvidence.length} Mandatory Requirement(s)

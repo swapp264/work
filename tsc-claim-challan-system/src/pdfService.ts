@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { Claim, ClaimEvent, ClaimDocumentType, CAPA, gates } from './domain';
+import { Claim, ClaimEvent, ClaimDocumentType, CAPA, gates, formatClaimCategoryDisplay } from './domain';
 
 export interface GeneratedPdfResult {
   blob: Blob;
@@ -476,16 +476,25 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   const customerName = isTemplate ? '' : (claim.customerName || '');
   const deliveryExFactory = isTemplate ? '' : 'Turel Sales Corporation — Mumbai';
   const machineImportInvoiceNo = isTemplate ? '' : (claim.importInvoiceNo?.trim() || '—');
+  const machineImportInvoiceDate = isTemplate ? '' : (formatDdMmYyyy(claim.importInvoiceDate) || '—');
   const partImportInvoiceNo = isTemplate ? '' : (claim.partImportInvoiceNo?.trim() || '—');
-  const deliveryTo = isTemplate ? '' : 'Turel Sales Corporation — Mumbai';
+  const partImportInvoiceDate = isTemplate ? '' : (formatDdMmYyyy(claim.partImportInvoiceDate) || '—');
+  const deliveryTo = isTemplate ? '' : (claim.oemDeliveryTo?.trim() || 'Turel Sales Corporation — Mumbai');
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.0);
   const rawInvoiceLines = isTemplate
-    ? ['Import Invoice No. (Machine):', 'Part Import Invoice No.:']
+    ? [
+        '1. Import Invoice No. (Machine):',
+        '   Import Invoice Date (Machine):',
+        '2. Part Import Invoice No.:',
+        '   Part Import Invoice Date:'
+      ]
     : [
-        `Import Invoice No. (Machine): ${machineImportInvoiceNo}`,
-        `Part Import Invoice No.: ${partImportInvoiceNo}`
+        `1. Import Invoice No. (Machine): ${machineImportInvoiceNo}`,
+        `Import Invoice Date (Machine): ${machineImportInvoiceDate}`,
+        `2. Part Import Invoice No.: ${partImportInvoiceNo}`,
+        `Part Import Invoice Date: ${partImportInvoiceDate}`
       ];
   const invoiceLines = wrapLinesToPdfWidth(doc, rawInvoiceLines, 53);
 
@@ -532,9 +541,9 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
   doc.text(customerName, 45, curY + 3.8, { maxWidth: 53 });
   doc.text(deliveryExFactory, 136, curY + 3.8, { maxWidth: 59 });
 
-  // Row 3 (Invoice Number — vertically stacked Machine + Part Import Invoice Nos.)
+  // Row 3 (Invoice Number — vertically stacked Machine & Part Import Invoice Nos. + Dates)
   curY += 5.6;
-  const row3H = Math.max(9.8, invoiceLines.length * 3.5 + 2.8);
+  const row3H = Math.max(15.0, invoiceLines.length * 3.5 + 3.0);
   doc.rect(15, curY, 182, row3H, 'S');
   doc.line(43, curY, 43, curY + row3H);
   doc.line(100, curY, 100, curY + row3H);
@@ -572,8 +581,54 @@ export function generateClaimsApplicationSheet(claim: Claim, event?: ClaimEvent)
     }
   });
 
+  // 3B. MATERIAL / PART INWARD DETAILS (Principal New Part Inward In & Delivery To)
+  const inwardSecY = curY + row4H + 3.2;
+  doc.setFillColor(...theme.primary);
+  doc.rect(15, inwardSecY, 182, 5.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(255, 255, 255);
+  doc.text('MATERIAL / PART INWARD DETAILS', 17, inwardSecY + 3.8);
+
+  const resolvedInwardIn = isTemplate
+    ? ''
+    : (claim.principalNewPartInwardIn ||
+      (claim.newPartAtBranch === 'Y' && claim.newPartAtHO !== 'Y' ? 'Branch' : 'Head Office'));
+  const resolvedBranchName =
+    !isTemplate && resolvedInwardIn === 'Branch'
+      ? (claim.principalNewPartInwardBranch?.trim() || '—')
+      : '';
+  const resolvedOemDeliveryTo = isTemplate ? '' : (claim.oemDeliveryTo?.trim() || '—');
+
+  const inwardRows: [string, string][] = [
+    ['Principal New Part Inward In', resolvedInwardIn],
+    ...(resolvedInwardIn === 'Branch' ? ([['Branch Name', resolvedBranchName]] as [string, string][]) : []),
+    ['Delivery To', resolvedOemDeliveryTo]
+  ];
+
+  let inwardRowY = inwardSecY + 5.2;
+  inwardRows.forEach(([label, value]) => {
+    doc.setDrawColor(185, 195, 205);
+    doc.rect(15, inwardRowY, 182, 5.5, 'S');
+    doc.line(70, inwardRowY, 70, inwardRowY + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.3);
+    doc.setTextColor(30, 41, 59);
+    doc.text(label, 17, inwardRowY + 3.8);
+
+    doc.setFont('helvetica', 'normal');
+    doc.text(value, 72, inwardRowY + 3.8, { maxWidth: 122 });
+    inwardRowY += 5.5;
+  });
+
   // 4. SECTION 2: MACHINE DETAILS
-  const sec2Y = curY + row4H + 3.2;
+  let sec2Y = inwardRowY + 3.2;
+  if (sec2Y + 35.0 > 280.0) {
+    doc.addPage();
+    drawSheetTopHeader(doc, theme);
+    sec2Y = 27.0;
+  }
   doc.setFillColor(...theme.primary);
   doc.rect(15, sec2Y, 182, 5.2, 'F');
   doc.setFont('helvetica', 'bold');
@@ -907,7 +962,7 @@ export function generateMilestonePdf(
         ['Claim No.', claim.claimNo, 'Claim Date', claim.claimDate || today],
         ['Customer Name', claim.customerName, 'Machine Part no.', claim.model || '—'],
         ['Part name / description', claim.partNo, 'Claim Against', claim.claimAgainst || '—'],
-        ['Serial No.', claim.serialNo, 'Claim Category', claim.category]
+        ['Serial No.', claim.serialNo, 'Claim Category', formatClaimCategoryDisplay(claim)]
       ]);
 
       y += 6;
@@ -970,7 +1025,7 @@ export function generateMilestonePdf(
       doc.setFontSize(8);
       doc.setTextColor(...COLOR_TEXT);
       doc.text(
-        `Category: ${claim.category}\n\nTechnical Diagnostic Notes: Component failed prematurely during normal operating parameters. Failure symptoms inspected and verified by TSC service engineers. Inward photos, diagnostic logs, and serial nameplates attached for manufacturer warranty reimbursement/credit note processing.`,
+        `Category: ${formatClaimCategoryDisplay(claim)}\n\nTechnical Diagnostic Notes: Component failed prematurely during normal operating parameters. Failure symptoms inspected and verified by TSC service engineers. Inward photos, diagnostic logs, and serial nameplates attached for manufacturer warranty reimbursement/credit note processing.`,
         18,
         y + 12,
         { maxWidth: 174 }
@@ -1214,7 +1269,7 @@ export function generateMilestonePdf(
         ['Claim No.', claim.claimNo, 'Claim Date', claim.claimDate || today],
         ['Customer Name', claim.customerName, 'Machine Brand & Model', `${claim.brand} ${claim.model}`],
         ['Serial No.', claim.serialNo, 'Part Number', claim.partNo],
-        ['Claim Category', claim.category, 'Final QMS Status', 'CLOSED (ALL GATES PASSED)']
+        ['Claim Category', formatClaimCategoryDisplay(claim), 'Final QMS Status', 'CLOSED (ALL GATES PASSED)']
       ]);
 
       y += 6;

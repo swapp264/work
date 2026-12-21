@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Claim, Config, derived, CATEGORIES, compareClaimNumbers } from '../domain';
+import { Claim, Config, derived, CATEGORIES, compareClaimNumbers, formatClaimCategoryDisplay } from '../domain';
 import { StatusBadge, SLAStatusBadge } from '../components/StatusBadge';
 import { Search, Filter, Eye, SlidersHorizontal } from 'lucide-react';
 
@@ -75,7 +75,7 @@ export function ClaimRegisterPage({
         const q = query.toLowerCase();
         const haystack = [
           c.claimNo, c.customerName, c.partNo, c.serialNo, 
-          c.oemClaimNo, c.callNo, c.brand, c.category, c.model,
+          c.oemClaimNo, c.callNo, c.brand, c.category, c.categoryOtherRemark, c.model,
           ...(c.parts ? c.parts.map(p => `${p.partNo} ${p.description}`) : [])
         ].join(' ').toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -231,7 +231,7 @@ export function ClaimRegisterPage({
                         <small className="sn-sub">S/N: {c.serialNo || '—'} | {c.model || '—'}</small>
                       </td>
                     )}
-                    {cols.category && <td><span className="category-chip">{c.category}</span></td>}
+                    {cols.category && <td><span className="category-chip">{formatClaimCategoryDisplay(c)}</span></td>}
                     {cols.oemClaim && (
                       <td>
                         {c.oemClaimNo ? (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Claim, CAPA, Config, derived, FULL_CLAIM_REGISTER_EXCEL_COLUMNS, buildFullClaimRegisterRow } from '../domain';
+import { Claim, CAPA, Config, derived, FULL_CLAIM_REGISTER_EXCEL_COLUMNS, buildFullClaimRegisterRow, formatClaimCategoryDisplay } from '../domain';
 import { FileText, Download, Printer, BarChart3, CheckCircle2, AlertTriangle, ShieldCheck, DollarSign } from 'lucide-react';
 
 interface ReportsPageProps {
@@ -77,7 +77,7 @@ export function ReportsPage({ claims, capas, config }: ReportsPageProps) {
       icon: BarChart3,
       action: () => exportToCSV('TSC_SLA_Breaches', rows.filter(x => x.d.sla === true).map(x => ({
         ClaimNo: x.c.claimNo,
-        Category: x.c.category,
+        Category: formatClaimCategoryDisplay(x.c),
         TargetDays: x.d.target,
         ActualDays: x.d.claimToChallan
       })))

@@ -5,6 +5,7 @@ import {
   canEditStoreSection, 
   canApproveServiceIncharge,
   canApproveImportExportIncharge,
+  canSubmitApprovedClaim,
   getUserTeam 
 } from './auth';
 
@@ -41,15 +42,37 @@ export interface ApprovalLevelRecord {
 
 export interface ApprovalHistoryEntry {
   id: string;
-  level: 1 | 2;
-  levelName: 'Service In-charge' | 'Import & Export In-charge';
-  action: 'Approved' | 'Rejected';
-  previousStatus: ApprovalDecision;
-  newStatus: ApprovalDecision;
+  level: 1 | 2 | 3;
+  levelName: 'Service In-charge' | 'Import & Export In-charge' | 'PDF Review & Final Submit';
+  action: 'Approved' | 'Rejected' | 'Submitted';
+  previousStatus: ApprovalDecision | 'Not Submitted';
+  newStatus: ApprovalDecision | 'Submitted';
   performedBy: string;
   performedByRole: string;
   performedByEmployeeId?: string;
   timestamp: string;
+  remarks?: string;
+}
+
+export type PrincipalInwardLocation = 'Head Office' | 'Branch';
+
+export interface PdfReviewRecord {
+  reviewed: boolean;
+  reviewedBy?: string;
+  reviewedByRole?: string;
+  reviewedAt?: string;
+  snapshotHash?: string;
+  pdfDocumentNo?: string;
+}
+
+export interface FinalSubmissionRecord {
+  status: 'Not Submitted' | 'Submitted';
+  submittedBy?: string;
+  submittedByRole?: string;
+  submittedByEmployeeId?: string;
+  submittedAt?: string;
+  pdfDocumentNo?: string;
+  pdfSnapshotHash?: string;
   remarks?: string;
 }
 
@@ -78,7 +101,8 @@ export type Category =
   | 'Wear & tear'
   | 'Customer-induced damage'
   | 'Installation error (team)'
-  | 'Return for credit';
+  | 'Return for credit'
+  | 'Other';
 
 export type ClaimEventType =
   | 'CLAIM_CREATED'
@@ -92,7 +116,8 @@ export type ClaimEventType =
   | 'MATERIAL_DISPATCHED'
   | 'FINANCE_CLEARED'
   | 'CAPA_RAISED'
-  | 'CLOSING_NOTE_CREATED';
+  | 'CLOSING_NOTE_CREATED'
+  | 'CLAIM_SUBMITTED';
 
 export interface ClaimEvent {
   id: string;
@@ -223,6 +248,7 @@ export interface Claim {
   partTurelTaxInvoiceDate?: string;
   partInvoiceRemarks?: string;
   category: Category;
+  categoryOtherRemark?: string;
   remark: string;
   vendorResponse: Response;
   damagedPartInward: YN;
@@ -236,6 +262,9 @@ export interface Claim {
   newPartAtBranch: YN;
   branchGRNNo: string;
   branchGRNDate: string;
+  principalNewPartInwardIn?: PrincipalInwardLocation;
+  principalNewPartInwardBranch?: string;
+  oemDeliveryTo?: string;
   turelNewPartOutward: YN;
   customerReceiptDate: string;
   oemClaimNo: string;
@@ -283,6 +312,8 @@ export interface Claim {
   // Sequential 2-Level Approval Workflow (Section 3)
   serviceInchargeApproval?: ApprovalLevelRecord;
   importExportApproval?: ApprovalLevelRecord;
+  pdfReview?: PdfReviewRecord;
+  finalSubmission?: FinalSubmissionRecord;
   approvalHistory?: ApprovalHistoryEntry[];
   deliveryNoteNo?: string;
   deliveryNoteDate?: string;
@@ -339,7 +370,8 @@ export const CATEGORIES: Category[] = [
   'Wear & tear',
   'Customer-induced damage',
   'Installation error (team)',
-  'Return for credit'
+  'Return for credit',
+  'Other'
 ];
 
 export const DEFAULT_CONFIG: Config = {
@@ -379,8 +411,17 @@ export const EVIDENCE_CHECKLIST: Record<Category, string[]> = {
   'Wear & tear': ['Service record'],
   'Customer-induced damage': ['Inspection report'],
   'Installation error (team)': ['Technician report'],
-  'Return for credit': ['Return authorisation']
+  'Return for credit': ['Return authorisation'],
+  'Other': ['Supporting inspection / category documentation']
 };
+
+export function formatClaimCategoryDisplay(claim: Partial<Claim>): string {
+  if (!claim.category) return '';
+  if (claim.category === 'Other' && claim.categoryOtherRemark?.trim()) {
+    return `Other — ${claim.categoryOtherRemark.trim()}`;
+  }
+  return claim.category;
+}
 
 export function days(a: string, b: string, mode: Config['mode']): number | null {
   if (!a || !b) return null;
@@ -441,6 +482,7 @@ export const SERVICE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'machineLabelImage',
   'parts',
   'category',
+  'categoryOtherRemark',
   'remark',
   'approvalStatus',
   'approvedBy',
@@ -479,6 +521,9 @@ export const STORE_TEAM_FIELD_KEYS: (keyof Claim)[] = [
   'newPartAtBranch',
   'branchGRNNo',
   'branchGRNDate',
+  'principalNewPartInwardIn',
+  'principalNewPartInwardBranch',
+  'oemDeliveryTo',
   'turelNewPartOutward',
   'customerReceiptDate',
   'deliveryNoteNo',
@@ -638,6 +683,19 @@ export function validateTeamFieldChanges(
         sanitized: { ...sanitized, importExportApproval: { status: 'Pending' } }
       };
     }
+    if (incoming.finalSubmission?.status === 'Submitted') {
+      return {
+        allowed: false,
+        violations: [`Final Submission Violation: Claims must be approved (Level 1 & Level 2) and PDF-reviewed before submission.`],
+        sanitized: { ...sanitized, finalSubmission: { status: 'Not Submitted' } }
+      };
+    }
+    if (sanitized.principalNewPartInwardIn === 'Head Office') {
+      sanitized.principalNewPartInwardBranch = '';
+    }
+    if (sanitized.category !== 'Other') {
+      sanitized.categoryOtherRemark = '';
+    }
     return { allowed: true, violations: [], sanitized };
   }
 
@@ -662,8 +720,8 @@ export function validateTeamFieldChanges(
 
   const violations: string[] = [];
 
-  // Enforce Two-Level Sequential Approval rules for ALL users (including Admin/ERP)
-  const APPROVAL_KEYS: (keyof Claim)[] = ['serviceInchargeApproval', 'importExportApproval', 'approvalHistory'];
+  // Enforce Two-Level Sequential Approval & PDF Review/Submit rules for ALL users (including Admin/ERP)
+  const APPROVAL_KEYS: (keyof Claim)[] = ['serviceInchargeApproval', 'importExportApproval', 'pdfReview', 'finalSubmission', 'approvalHistory'];
   const origEffective = getEffectiveApprovalState(original);
 
   const isMeaningfulApprovalChange = (
@@ -703,6 +761,42 @@ export function validateTeamFieldChanges(
     sanitized.importExportApproval = original.importExportApproval?.status === 'Pending'
       ? original.importExportApproval
       : { status: 'Pending' };
+  }
+
+  // Normalize conditional inward branch when Head Office is selected
+  if (sanitized.principalNewPartInwardIn === 'Head Office') {
+    sanitized.principalNewPartInwardBranch = '';
+  }
+  if (sanitized.category !== 'Other') {
+    sanitized.categoryOtherRemark = '';
+  }
+
+  // Enforce PDF Review + Final Submission Stage 3 & Stage 4 integrity
+  const origSubStatus = original.finalSubmission?.status ?? 'Not Submitted';
+  const incSubStatus = incoming.finalSubmission?.status ?? 'Not Submitted';
+  const isSubmissionModified =
+    origSubStatus !== incSubStatus ||
+    (original.finalSubmission?.submittedBy ?? '') !== (incoming.finalSubmission?.submittedBy ?? '') ||
+    (original.finalSubmission?.pdfSnapshotHash ?? '') !== (incoming.finalSubmission?.pdfSnapshotHash ?? '');
+
+  if (isSubmissionModified) {
+    if (!canSubmitApprovedClaim(user)) {
+      violations.push(`Unauthorized final submission modification by '${user.name}' (${user.role}).`);
+      sanitized.finalSubmission = original.finalSubmission;
+    } else if (origSubStatus === 'Submitted') {
+      violations.push('Duplicate Submission Blocked: This claim has already been submitted.');
+      sanitized.finalSubmission = original.finalSubmission;
+    } else if (incSubStatus === 'Submitted') {
+      const effectiveL2AfterCheck = sanitized.importExportApproval || origEffective.level2;
+      const expectedHash = computeClaimPdfSnapshotHash(sanitized);
+      if (effectiveL1AfterCheck.status !== 'Approved' || effectiveL2AfterCheck.status !== 'Approved') {
+        violations.push('Sequential Workflow Violation: Level 1 and Level 2 approvals must be completed before Review and Submit.');
+        sanitized.finalSubmission = original.finalSubmission;
+      } else if (!sanitized.pdfReview?.reviewed || sanitized.pdfReview.snapshotHash !== expectedHash) {
+        violations.push('PDF Review Required: Claims Sheet PDF must be generated and reviewed for the latest saved claim details before submitting.');
+        sanitized.finalSubmission = original.finalSubmission;
+      }
+    }
   }
 
   // System Administrator role has unrestricted access across data sections (subject to sequential approval gate above)
@@ -1327,6 +1421,59 @@ export function buildAutomatedStatusHistoryEntry(
 // Level 1: Service In-charge -> Level 2: Import & Export In-charge
 // -------------------------------------------------------------
 
+export function computeClaimPdfSnapshotHash(claim: Partial<Claim>): string {
+  const inwardIn =
+    claim.principalNewPartInwardIn ||
+    (claim.newPartAtBranch === 'Y' && claim.newPartAtHO !== 'Y' ? 'Branch' : 'Head Office');
+
+  const payload = {
+    claimNo: (claim.claimNo || '').trim(),
+    initiator: (claim.initiator || '').trim(),
+    claimAgainst: (claim.claimAgainst || '').trim(),
+    claimAgainstOtherDetails: (claim.claimAgainstOtherDetails || '').trim(),
+    callNo: (claim.callNo || '').trim(),
+    callDate: (claim.callDate || '').trim(),
+    claimDate: (claim.claimDate || '').trim(),
+    branch: (claim.branch || '').trim(),
+    brand: (claim.brand || '').trim(),
+    customerName: (claim.customerName || '').trim(),
+    customerAddress: (claim.customerAddress || '').trim(),
+    model: (claim.model || '').trim(),
+    serialNo: (claim.serialNo || '').trim(),
+    partNo: (claim.partNo || '').trim(),
+    problemDescription: (claim.problemDescription || '').trim(),
+    importInvoiceNo: (claim.importInvoiceNo || '').trim(),
+    importInvoiceDate: (claim.importInvoiceDate || '').trim(),
+    turelTaxInvoiceNo: (claim.turelTaxInvoiceNo || '').trim(),
+    turelTaxInvoiceDate: (claim.turelTaxInvoiceDate || '').trim(),
+    partImportInvoiceNo: (claim.partImportInvoiceNo || '').trim(),
+    partImportInvoiceDate: (claim.partImportInvoiceDate || '').trim(),
+    partTurelTaxInvoiceNo: (claim.partTurelTaxInvoiceNo || '').trim(),
+    partTurelTaxInvoiceDate: (claim.partTurelTaxInvoiceDate || '').trim(),
+    principalNewPartInwardIn: inwardIn,
+    principalNewPartInwardBranch: inwardIn === 'Branch' ? (claim.principalNewPartInwardBranch || '').trim() : '',
+    oemDeliveryTo: (claim.oemDeliveryTo || '').trim(),
+    parts: (claim.parts || []).map(p => ({
+      srNo: p.srNo,
+      partNo: p.partNo || '',
+      description: p.description || '',
+      qty: p.qty,
+      technicalDetails: p.technicalDetails || '',
+      images: (p.images || []).map(img => img.id || img.fileName)
+    })),
+    level1: claim.serviceInchargeApproval?.status || claim.approvalStatus || 'Pending',
+    level2: claim.importExportApproval?.status || 'Pending'
+  };
+
+  const json = JSON.stringify(payload);
+  let hash = 2166136261;
+  for (let i = 0; i < json.length; i++) {
+    hash ^= json.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `snap-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 export interface EffectiveApprovalState {
   level1: ApprovalLevelRecord;
   level2: ApprovalLevelRecord;
@@ -1335,9 +1482,14 @@ export interface EffectiveApprovalState {
     | 'Rejected at Level 1 (Service In-charge)'
     | 'Level 2 Pending (Import & Export In-charge)'
     | 'Rejected at Level 2 (Import & Export In-charge)'
-    | 'Fully Approved (Level 1 & Level 2)';
+    | 'Fully Approved (Level 1 & Level 2)'
+    | 'Submitted (Finalized)';
   canProceedToLevel2: boolean;
   isFullyApproved: boolean;
+  pdfReviewedForCurrentData: boolean;
+  isSubmitted: boolean;
+  canGeneratePdf: boolean;
+  canSubmitFinal: boolean;
 }
 
 export function getEffectiveApprovalState(claim: Partial<Claim>): EffectiveApprovalState {
@@ -1361,6 +1513,15 @@ export function getEffectiveApprovalState(claim: Partial<Claim>): EffectiveAppro
       ? (claim.importExportApproval || { status: 'Pending' })
       : { status: 'Pending' };
 
+  const isFullyApproved = level1.status === 'Approved' && level2.status === 'Approved';
+  const currentHash = computeClaimPdfSnapshotHash(claim);
+  const pdfReviewedForCurrentData = !!(
+    isFullyApproved &&
+    claim.pdfReview?.reviewed &&
+    claim.pdfReview.snapshotHash === currentHash
+  );
+  const isSubmitted = !!(isFullyApproved && claim.finalSubmission?.status === 'Submitted');
+
   let currentStage: EffectiveApprovalState['currentStage'] = 'Level 1 Pending (Service In-charge)';
   if (level1.status === 'Rejected') {
     currentStage = 'Rejected at Level 1 (Service In-charge)';
@@ -1370,6 +1531,8 @@ export function getEffectiveApprovalState(claim: Partial<Claim>): EffectiveAppro
     currentStage = 'Rejected at Level 2 (Import & Export In-charge)';
   } else if (level2.status !== 'Approved') {
     currentStage = 'Level 2 Pending (Import & Export In-charge)';
+  } else if (isSubmitted) {
+    currentStage = 'Submitted (Finalized)';
   } else {
     currentStage = 'Fully Approved (Level 1 & Level 2)';
   }
@@ -1379,7 +1542,11 @@ export function getEffectiveApprovalState(claim: Partial<Claim>): EffectiveAppro
     level2,
     currentStage,
     canProceedToLevel2: level1.status === 'Approved',
-    isFullyApproved: level1.status === 'Approved' && level2.status === 'Approved'
+    isFullyApproved,
+    pdfReviewedForCurrentData,
+    isSubmitted,
+    canGeneratePdf: isFullyApproved,
+    canSubmitFinal: isFullyApproved && pdfReviewedForCurrentData && !isSubmitted
   };
 }
 
@@ -1499,6 +1666,121 @@ export function executeApprovalAction(
     ...claim,
     serviceInchargeApproval: effective.level1,
     importExportApproval: newLevel2,
+    approvalHistory: [historyEntry, ...(claim.approvalHistory || [])]
+  };
+
+  return { success: true, updatedClaim };
+}
+
+export function executePdfReviewAction(
+  claim: Claim,
+  user: AppUser | null | undefined,
+  pdfDocumentNo?: string
+): ApprovalActionResult {
+  if (!user || user.status === 'Inactive') {
+    return {
+      success: false,
+      error: 'Authentication with an Active user account is required to review the Claims Sheet PDF.'
+    };
+  }
+
+  const effective = getEffectiveApprovalState(claim);
+  if (!effective.isFullyApproved) {
+    return {
+      success: false,
+      error: 'PDF Review Locked: Complete both Level 1 (Service In-charge) and Level 2 (Import & Export In-charge) approvals first.'
+    };
+  }
+
+  const timestamp = new Date().toISOString();
+  const snapshotHash = computeClaimPdfSnapshotHash(claim);
+  const updatedClaim: Claim = {
+    ...claim,
+    pdfReview: {
+      reviewed: true,
+      reviewedBy: user.name,
+      reviewedByRole: user.role,
+      reviewedAt: timestamp,
+      snapshotHash,
+      pdfDocumentNo: pdfDocumentNo || `CAS-${claim.claimNo ? claim.claimNo.replace(/[^a-zA-Z0-9]/g, '').slice(-7) : '001'}`
+    }
+  };
+
+  return { success: true, updatedClaim };
+}
+
+export function executeFinalSubmissionAction(
+  claim: Claim,
+  user: AppUser | null | undefined,
+  remarks?: string
+): ApprovalActionResult {
+  if (!user || user.status === 'Inactive') {
+    return {
+      success: false,
+      error: 'Authentication with an Active user account is required to submit this claim.'
+    };
+  }
+
+  if (!canSubmitApprovedClaim(user)) {
+    return {
+      success: false,
+      error: `Access Restricted: '${user.name}' (${user.role}) is not authorized to perform final submission.`
+    };
+  }
+
+  const effective = getEffectiveApprovalState(claim);
+  if (!effective.isFullyApproved) {
+    return {
+      success: false,
+      error: 'Sequential Workflow Enforced: Both Level 1 (Service In-charge) and Level 2 (Import & Export In-charge) approvals must be completed before submission.'
+    };
+  }
+
+  if (effective.isSubmitted || claim.finalSubmission?.status === 'Submitted') {
+    return {
+      success: false,
+      error: 'Duplicate Submission Prevented: This claim has already been finalized and submitted.'
+    };
+  }
+
+  const currentHash = computeClaimPdfSnapshotHash(claim);
+  if (!claim.pdfReview?.reviewed || claim.pdfReview.snapshotHash !== currentHash) {
+    return {
+      success: false,
+      error: 'Outdated or Missing PDF Review: Please generate and view the latest Claims Sheet PDF before confirming Review and Submit.'
+    };
+  }
+
+  const timestamp = new Date().toISOString();
+  const cleanRemarks = (remarks || '').trim();
+  const finalSubmission: FinalSubmissionRecord = {
+    status: 'Submitted',
+    submittedBy: user.name,
+    submittedByRole: user.role,
+    submittedByEmployeeId: user.employeeId,
+    submittedAt: timestamp,
+    pdfDocumentNo: claim.pdfReview.pdfDocumentNo,
+    pdfSnapshotHash: currentHash,
+    remarks: cleanRemarks
+  };
+
+  const historyEntry: ApprovalHistoryEntry = {
+    id: crypto.randomUUID(),
+    level: 3,
+    levelName: 'PDF Review & Final Submit',
+    action: 'Submitted',
+    previousStatus: 'Not Submitted',
+    newStatus: 'Submitted',
+    performedBy: user.name,
+    performedByRole: user.role,
+    performedByEmployeeId: user.employeeId,
+    timestamp,
+    remarks: cleanRemarks || `Reviewed PDF (${claim.pdfReview.pdfDocumentNo || 'Claims Sheet'}) & Submitted`
+  };
+
+  const updatedClaim: Claim = {
+    ...claim,
+    finalSubmission,
     approvalHistory: [historyEntry, ...(claim.approvalHistory || [])]
   };
 

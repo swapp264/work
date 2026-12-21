@@ -5477,5 +5477,26 @@ body {
   margin-top: 2px;
 }
 
+.inward-dest-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approval-post-grid {
+  margin-top: 12px;
+}
+
+.btn-submit-final {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #166534;
+}
+
+.btn-submit-final:hover:not(:disabled) {
+  background: #166534;
+}
+
+
 
 

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
-  Claim, Config, CATEGORIES, derived, validate, ClaimEvent, 
+  Claim, Config, CATEGORIES, Category, derived, validate, ClaimEvent, 
   ClaimDocument, gates, ClaimPart, ClaimPartImage, ClaimLabelImage, getFinancialYear, 
   FINANCIAL_YEARS, generateNextClaimNumber, commitClaimSequence,
   validateTeamFieldChanges, computeAutoFields, Outcome, Response, SettlementMethod,
   CLAIM_AGAINST_OPTIONS, ClaimAgainstOption, normalizeClaimAgainstOption,
   getEffectiveApprovalState, executeApprovalAction,
+  executePdfReviewAction, executeFinalSubmissionAction,
+  computeClaimPdfSnapshotHash, PrincipalInwardLocation,
   applyOemOutcomeChange, applyOemOutcomeRemarkChange, applyOemSettlementChange,
   applyVendorResponseChange, applyVendorResponseRemarkChange,
   applyCapaStatusChange, applyCapaRemarkChange
@@ -17,6 +19,7 @@ import {
   canEditStoreSection, 
   canApproveServiceIncharge,
   canApproveImportExportIncharge,
+  canSubmitApprovedClaim,
   getUserTeam 
 } from '../auth';
 import { Repository } from '../repository';
@@ -102,13 +105,17 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
   const [partInvoiceError, setPartInvoiceError] = useState<string | null>(null);
   const [level1RemarksInput, setLevel1RemarksInput] = useState<string>(() => initial.serviceInchargeApproval?.remarks || initial.approvalRemarks || '');
   const [level2RemarksInput, setLevel2RemarksInput] = useState<string>(() => initial.importExportApproval?.remarks || '');
+  const [submissionRemarksInput, setSubmissionRemarksInput] = useState<string>(() => initial.finalSubmission?.remarks || '');
   const [approvalActionError, setApprovalActionError] = useState<string | null>(null);
+  const [savedSnapshotHash, setSavedSnapshotHash] = useState<string>(() => computeClaimPdfSnapshotHash(initial));
+  const [reviewedPdfResult, setReviewedPdfResult] = useState<{ dataUrl: string; blob: Blob; fileName: string; documentNo: string } | null>(null);
   const labelFileInputRef = useRef<HTMLInputElement | null>(null);
   const machineInvoiceInputRef = useRef<HTMLInputElement | null>(null);
   const partInvoiceInputRef = useRef<HTMLInputElement | null>(null);
 
   const canApproveLevel1 = canApproveServiceIncharge(currentUser);
   const canApproveLevel2 = canApproveImportExportIncharge(currentUser);
+  const canSubmitFinal = canSubmitApprovedClaim(currentUser);
   const userTeam = getUserTeam(currentUser);
   const canEditService = canEditServiceSection(currentUser);
   const canEditInput = canEditInputSection(currentUser);
@@ -116,6 +123,8 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
 
   const d = derived(c, config);
   const effectiveApproval = getEffectiveApprovalState(c);
+  const currentContentHash = computeClaimPdfSnapshotHash(c);
+  const hasUnsavedChanges = currentContentHash !== savedSnapshotHash;
 
   // Load events, documents and part images on mount
   useEffect(() => {
@@ -159,7 +168,9 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     uploadedAt: labelDoc.uploadedAt
                   }
                 : prev.machineLabelImage;
-              return { ...prev, parts: updatedParts, machineLabelImage: restoredLabel };
+              const nextClaimState = { ...prev, parts: updatedParts, machineLabelImage: restoredLabel };
+              setSavedSnapshotHash(computeClaimPdfSnapshotHash(nextClaimState));
+              return nextClaimState;
             });
           }
         }
@@ -308,6 +319,14 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
       ...prev,
       claimAgainst: option,
       claimAgainstOtherDetails: option === 'Other' ? (prev.claimAgainstOtherDetails || '') : ''
+    }));
+  };
+
+  const handleCategoryChange = (category: Category) => {
+    setC(prev => ({
+      ...prev,
+      category,
+      categoryOtherRemark: category === 'Other' ? (prev.categoryOtherRemark || '') : ''
     }));
   };
 
@@ -524,7 +543,99 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
     setDocuments(await repo.getClaimDocuments(c.id));
     if (!isNewClaim) {
       await onSave(updated);
+      setSavedSnapshotHash(computeClaimPdfSnapshotHash(updated));
     }
+  };
+
+  // Stage 3: Generate / View Claims Sheet PDF after L1 + L2 Approvals
+  const handleGenerateReviewPdf = async () => {
+    setApprovalActionError(null);
+    if (!effectiveApproval.isFullyApproved) {
+      setApprovalActionError('PDF review unlocks only after both Level 1 and Level 2 approvals are completed.');
+      return;
+    }
+    if (hasUnsavedChanges) {
+      setApprovalActionError('Unsaved changes detected. Please click "Save Changes" first so the Claims Sheet PDF reflects the latest saved claim details.');
+      return;
+    }
+
+    const pdfRes = generateMilestonePdf('CLAIM_NOTE', c);
+    const reviewRes = executePdfReviewAction(c, currentUser, pdfRes.documentNo);
+    if (!reviewRes.success || !reviewRes.updatedClaim) {
+      setApprovalActionError(reviewRes.error || 'Unable to record PDF review.');
+      return;
+    }
+
+    setReviewedPdfResult(pdfRes);
+    setC(reviewRes.updatedClaim);
+    try {
+      viewPdf(pdfRes.dataUrl);
+    } catch {
+      // Inline preview/download links remain available if popup window is blocked
+    }
+
+    if (!isNewClaim) {
+      await onSave(reviewRes.updatedClaim);
+      setSavedSnapshotHash(computeClaimPdfSnapshotHash(reviewRes.updatedClaim));
+    }
+  };
+
+  // Stage 4: Final Review and Submit after PDF Review
+  const handleReviewAndSubmit = async () => {
+    setApprovalActionError(null);
+    if (hasUnsavedChanges) {
+      setApprovalActionError('Claim details have unsaved modifications. Save changes and re-generate/view the Claims Sheet PDF before submitting.');
+      return;
+    }
+
+    const submitRes = executeFinalSubmissionAction(c, currentUser, submissionRemarksInput);
+    if (!submitRes.success || !submitRes.updatedClaim) {
+      setApprovalActionError(submitRes.error || 'Final submission denied.');
+      return;
+    }
+
+    const updated = submitRes.updatedClaim;
+    setC(updated);
+
+    const today = new Date().toISOString().substring(0, 10);
+    const eventId = crypto.randomUUID();
+    const docId = crypto.randomUUID();
+    const subRefNo = updated.finalSubmission?.pdfDocumentNo || `SUB-${c.claimNo || Date.now().toString().slice(-6)}`;
+
+    const submitEvent: ClaimEvent = {
+      id: eventId,
+      claimId: c.id,
+      eventType: 'CLAIM_SUBMITTED',
+      eventDate: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      status: 'Submitted (PDF Reviewed & Finalized)',
+      referenceNo: subRefNo,
+      remarks: submissionRemarksInput.trim() || `Claims Sheet PDF (${subRefNo}) reviewed and submitted.`,
+      performedBy: `${currentUser.name} (${currentUser.role})`,
+      performedByRole: currentUser.role,
+      createdAt: new Date().toISOString(),
+      documentId: docId
+    };
+
+    const submitDoc: ClaimDocument = {
+      id: docId,
+      claimId: c.id,
+      eventId,
+      documentType: 'CLAIM_NOTE',
+      documentNo: subRefNo,
+      documentDate: today,
+      fileName: `Submitted_Claims_Sheet_${c.claimNo || 'Claim'}.pdf`,
+      uploadedBy: currentUser.name,
+      uploadedAt: new Date().toISOString(),
+      fileSize: '52 KB'
+    };
+
+    await repo.addClaimEvent(submitEvent);
+    await repo.addClaimDocument(submitDoc);
+    setEvents(await repo.getClaimEvents(c.id));
+    setDocuments(await repo.getClaimDocuments(c.id));
+
+    await onSave(updated);
+    setSavedSnapshotHash(computeClaimPdfSnapshotHash(updated));
   };
 
   // Generate Closing Note Action (Strictly 4-Gate Interlocked)
@@ -802,11 +913,15 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
       commitClaimSequence(claimToSave.claimNo);
     }
 
-    await onSave({
+    const savedRecord: Claim = {
       ...claimToSave,
       auditLogs: [newLog, ...auditLogs],
       updatedAt: new Date().toISOString()
-    });
+    };
+
+    await onSave(savedRecord);
+    setC(savedRecord);
+    setSavedSnapshotHash(computeClaimPdfSnapshotHash(savedRecord));
 
     setEvents(await repo.getClaimEvents(claimToSave.id));
     setDocuments(await repo.getClaimDocuments(claimToSave.id));
@@ -984,18 +1099,33 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   />
                   {err.claimNo && <small className="field-error">{err.claimNo}</small>}
                 </label>
-                <label className="form-field">
-                  <span className="field-label">Claim Category</span>
-                  <select 
-                    value={c.category} 
-                    onChange={e => set('category', e.target.value as any)}
-                    disabled={!canEditService}
-                    className={!canEditService ? 'field-locked' : ''}
-                  >
-                    {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
-                  </select>
-                  {err.category && <small className="field-error">{err.category}</small>}
-                </label>
+                <div className="form-field inward-dest-group" data-testid="claim-category-group">
+                  <label className="form-field">
+                    <span className="field-label">Claim Category</span>
+                    <select 
+                      value={c.category} 
+                      onChange={e => handleCategoryChange(e.target.value as Category)}
+                      disabled={!canEditService}
+                      className={!canEditService ? 'field-locked' : ''}
+                    >
+                      {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                    </select>
+                    {err.category && <small className="field-error">{err.category}</small>}
+                  </label>
+                  {c.category === 'Other' && (
+                    <label className="form-field" data-testid="claim-category-other-remark-field">
+                      <span className="field-label">Claim Category Remark</span>
+                      <input
+                        type="text"
+                        value={c.categoryOtherRemark || ''}
+                        onChange={e => set('categoryOtherRemark', e.target.value)}
+                        placeholder="Specify custom claim category or description..."
+                        disabled={!canEditService}
+                        className={!canEditService ? 'field-locked' : ''}
+                      />
+                    </label>
+                  )}
+                </div>
                 <label className="form-field" data-testid="initiator-field">
                   <span className="field-label">Initiator</span>
                   <input
@@ -1645,6 +1775,201 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                 </div>
               </div>
 
+              {/* STAGE 3 & STAGE 4: PDF REVIEW AND FINAL SUBMIT (SECTION 3 SEQUENTIAL WORKFLOW) */}
+              <div className="approval-levels-grid approval-post-grid" data-testid="approval-pdf-submit-stage">
+                {/* STAGE 3: GENERATE / VIEW CLAIMS SHEET PDF */}
+                <div
+                  className={`approval-level-card ${
+                    !effectiveApproval.isFullyApproved
+                      ? 'level-locked'
+                      : effectiveApproval.pdfReviewedForCurrentData && !hasUnsavedChanges
+                      ? 'level-approved'
+                      : 'level-pending'
+                  }`}
+                  data-testid="approval-stage-3-pdf"
+                >
+                  <div className="approval-level-header">
+                    <div>
+                      <span className="section-subtitle">STAGE 3 — PDF REVIEW</span>
+                      <h5>Generate / View Claims Sheet PDF</h5>
+                    </div>
+                    <StatusBadge
+                      status={
+                        !effectiveApproval.isFullyApproved
+                          ? 'Locked (Awaiting L1 & L2)'
+                          : hasUnsavedChanges
+                          ? 'Save Required'
+                          : effectiveApproval.pdfReviewedForCurrentData
+                          ? 'Reviewed (Up to Date)'
+                          : c.pdfReview?.reviewed
+                          ? 'Re-Review Required'
+                          : 'Pending Review'
+                      }
+                      type={
+                        !effectiveApproval.isFullyApproved
+                          ? 'w'
+                          : effectiveApproval.pdfReviewedForCurrentData && !hasUnsavedChanges
+                          ? 'ok'
+                          : 'w'
+                      }
+                    />
+                  </div>
+
+                  {!effectiveApproval.isFullyApproved && (
+                    <div className="approval-seq-lock-note">
+                      <Lock size={13} />
+                      <span>Available only after Level 1 (Service In-charge) and Level 2 (Import &amp; Export In-charge) approve.</span>
+                    </div>
+                  )}
+
+                  {effectiveApproval.isFullyApproved && hasUnsavedChanges && (
+                    <div className="approval-seq-lock-note">
+                      <AlertTriangle size={13} />
+                      <span>Claim details have unsaved edits. Save changes first so the PDF contains the latest data.</span>
+                    </div>
+                  )}
+
+                  {effectiveApproval.isFullyApproved && !hasUnsavedChanges && c.pdfReview?.reviewed && !effectiveApproval.pdfReviewedForCurrentData && (
+                    <div className="approval-seq-lock-note">
+                      <AlertTriangle size={13} />
+                      <span>Underlying claim details changed after the previous PDF review. Re-generate and view the updated PDF before submitting.</span>
+                    </div>
+                  )}
+
+                  {c.pdfReview?.reviewed && (
+                    <div className="approval-meta-info">
+                      <span>Reviewed By: <strong>{c.pdfReview.reviewedBy}</strong>{c.pdfReview.reviewedByRole ? ` (${c.pdfReview.reviewedByRole})` : ''}</span>
+                      {c.pdfReview.reviewedAt && (
+                        <span>At: {c.pdfReview.reviewedAt.replace('T', ' ').substring(0, 19)} · Doc: {c.pdfReview.pdfDocumentNo || 'CAS'}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="approval-level-actions">
+                    <button
+                      type="button"
+                      className={`btn-inline-approve ${(!effectiveApproval.isFullyApproved || hasUnsavedChanges) ? 'btn-disabled' : ''}`}
+                      onClick={handleGenerateReviewPdf}
+                      disabled={!effectiveApproval.isFullyApproved || hasUnsavedChanges}
+                      data-testid="btn-generate-review-pdf"
+                      title={
+                        !effectiveApproval.isFullyApproved
+                          ? 'Complete Level 1 & Level 2 approvals first'
+                          : hasUnsavedChanges
+                          ? 'Save pending edits before generating review PDF'
+                          : 'Generate and open Claims Sheet PDF with latest approved details'
+                      }
+                    >
+                      <FileText size={13} /> Generate / View Claims Sheet PDF
+                    </button>
+                    {reviewedPdfResult && (
+                      <button
+                        type="button"
+                        className="btn-inline-approve"
+                        onClick={() => downloadPdf(reviewedPdfResult.blob, reviewedPdfResult.fileName)}
+                        title="Download latest reviewed Claims Sheet PDF"
+                      >
+                        <Download size={12} /> Download PDF
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* STAGE 4: REVIEW AND SUBMIT */}
+                <div
+                  className={`approval-level-card ${
+                    effectiveApproval.isSubmitted
+                      ? 'level-approved'
+                      : !effectiveApproval.canSubmitFinal || hasUnsavedChanges
+                      ? 'level-locked'
+                      : 'level-pending'
+                  }`}
+                  data-testid="approval-stage-4-submit"
+                >
+                  <div className="approval-level-header">
+                    <div>
+                      <span className="section-subtitle">STAGE 4 — FINAL SUBMISSION</span>
+                      <h5>Review and Submit</h5>
+                    </div>
+                    <StatusBadge
+                      status={
+                        effectiveApproval.isSubmitted
+                          ? 'Submitted'
+                          : effectiveApproval.canSubmitFinal && !hasUnsavedChanges
+                          ? 'Ready to Submit'
+                          : 'Locked'
+                      }
+                      type={
+                        effectiveApproval.isSubmitted
+                          ? 'ok'
+                          : effectiveApproval.canSubmitFinal && !hasUnsavedChanges
+                          ? 'info'
+                          : 'w'
+                      }
+                    />
+                  </div>
+
+                  {!effectiveApproval.isSubmitted && (!effectiveApproval.canSubmitFinal || hasUnsavedChanges) && (
+                    <div className="approval-seq-lock-note">
+                      <Lock size={13} />
+                      <span>
+                        {!effectiveApproval.isFullyApproved
+                          ? 'Locked until Level 1 & Level 2 approvals are complete.'
+                          : hasUnsavedChanges
+                          ? 'Locked: Save changes and re-review the Claims Sheet PDF first.'
+                          : 'Locked: Generate & view the latest Claims Sheet PDF (Stage 3) before submitting.'}
+                      </span>
+                    </div>
+                  )}
+
+                  {effectiveApproval.isSubmitted && c.finalSubmission && (
+                    <div className="approval-meta-info" data-testid="final-submission-meta">
+                      <span>Submitted By: <strong>{c.finalSubmission.submittedBy}</strong>{c.finalSubmission.submittedByRole ? ` (${c.finalSubmission.submittedByRole})` : ''}</span>
+                      {c.finalSubmission.submittedAt && (
+                        <span>At: {c.finalSubmission.submittedAt.replace('T', ' ').substring(0, 19)}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="form-field">
+                    <span className="field-label">Submission Remarks</span>
+                    <textarea
+                      rows={2}
+                      value={submissionRemarksInput}
+                      onChange={e => setSubmissionRemarksInput(e.target.value)}
+                      placeholder="Optional final submission notes..."
+                      disabled={effectiveApproval.isSubmitted || !effectiveApproval.canSubmitFinal || !canSubmitFinal || hasUnsavedChanges}
+                      className={(effectiveApproval.isSubmitted || !effectiveApproval.canSubmitFinal || !canSubmitFinal || hasUnsavedChanges) ? 'field-locked' : ''}
+                    />
+                  </label>
+
+                  <div className="approval-level-actions">
+                    <button
+                      type="button"
+                      className={`btn-inline-approve ${
+                        (effectiveApproval.isSubmitted || !effectiveApproval.canSubmitFinal || !canSubmitFinal || hasUnsavedChanges)
+                          ? 'btn-disabled'
+                          : 'btn-submit-final'
+                      }`}
+                      onClick={handleReviewAndSubmit}
+                      disabled={effectiveApproval.isSubmitted || !effectiveApproval.canSubmitFinal || !canSubmitFinal || hasUnsavedChanges}
+                      data-testid="btn-review-and-submit"
+                      title={
+                        effectiveApproval.isSubmitted
+                          ? 'Claim has already been submitted'
+                          : !canSubmitFinal
+                          ? 'Authorization required for final submission'
+                          : (!effectiveApproval.canSubmitFinal || hasUnsavedChanges)
+                          ? 'Complete approvals and up-to-date PDF review first'
+                          : 'Confirm PDF review and finalize claim submission'
+                      }
+                    >
+                      <CheckCircle2 size={13} /> {effectiveApproval.isSubmitted ? 'Submitted' : 'Review and Submit'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               {/* APPROVAL HISTORY */}
               <div className="approval-history-block">
                 <span className="field-label">Approval History ({(c.approvalHistory || []).length})</span>
@@ -2260,20 +2585,62 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                     className={!canEditStore ? 'field-locked' : ''}
                   />
                 </label>
+                {/* Change 2 & 3: Principal New Part Inward In (+ Select Branch) and Delivery To immediately below */}
+                <div className="form-field inward-dest-group" data-testid="block8-inward-delivery-group">
+                  <label className="form-field">
+                    <span className="field-label">Principal New Part Inward In</span>
+                    <select
+                      value={c.principalNewPartInwardIn || (c.newPartAtBranch === 'Y' && c.newPartAtHO !== 'Y' ? 'Branch' : 'Head Office')}
+                      onChange={e => {
+                        const dest = e.target.value as PrincipalInwardLocation;
+                        setC(prev => ({
+                          ...prev,
+                          principalNewPartInwardIn: dest,
+                          principalNewPartInwardBranch: dest === 'Head Office' ? '' : (prev.principalNewPartInwardBranch || '')
+                        }));
+                      }}
+                      disabled={!canEditStore}
+                      className={!canEditStore ? 'field-locked' : ''}
+                    >
+                      <option value="Head Office">Head Office</option>
+                      <option value="Branch">Branch</option>
+                    </select>
+                  </label>
+
+                  {(c.principalNewPartInwardIn || (c.newPartAtBranch === 'Y' && c.newPartAtHO !== 'Y' ? 'Branch' : 'Head Office')) === 'Branch' && (
+                    <label className="form-field" data-testid="inward-branch-select-field">
+                      <span className="field-label">Select Branch</span>
+                      <select
+                        value={c.principalNewPartInwardBranch || ''}
+                        onChange={e => set('principalNewPartInwardBranch', e.target.value)}
+                        disabled={!canEditStore}
+                        className={!canEditStore ? 'field-locked' : ''}
+                      >
+                        <option value="">— Select Branch —</option>
+                        {BRANCHES.map(b => (
+                          <option key={b} value={b}>{b}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <label className="form-field" data-testid="oem-delivery-to-field">
+                    <span className="field-label">Delivery To</span>
+                    <select
+                      value={c.oemDeliveryTo || ''}
+                      onChange={e => set('oemDeliveryTo', e.target.value)}
+                      disabled={!canEditStore}
+                      className={!canEditStore ? 'field-locked' : ''}
+                    >
+                      <option value="">— Select Delivery Destination —</option>
+                      {BRANCHES.map(b => (
+                        <option key={b} value={b}>{b}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
                 <label className="form-field">
-                  <span className="field-label">Principal New Part Inward in Head Office</span>
-                  <select 
-                    value={c.newPartAtHO} 
-                    onChange={e => set('newPartAtHO', e.target.value as any)}
-                    disabled={!canEditStore}
-                    className={!canEditStore ? 'field-locked' : ''}
-                  >
-                    <option value="Y">Y - In Stock HO</option>
-                    <option value="N">N - No</option>
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span className="field-label">HO GRN No.</span>
+                  <span className="field-label">GRN No.</span>
                   <input 
                     type="text" 
                     value={c.hoGRNNo} 
@@ -2283,7 +2650,7 @@ export function ClaimDetailDrawer({ initial, config, allClaims, onClose, onSave,
                   />
                 </label>
                 <label className="form-field">
-                  <span className="field-label">HO GRN Date</span>
+                  <span className="field-label">GRN Date</span>
                   <input 
                     type="date" 
                     value={c.hoGRNDate} 

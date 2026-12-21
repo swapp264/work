@@ -1,4 +1,4 @@
-import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges, buildAutomatedStatusHistoryEntry, getEffectiveApprovalState } from './domain';
+import { Claim, CAPA, Config, DEFAULT_CONFIG, ClaimEvent, ClaimDocument, ClaimPartImage, commitClaimSequence, computeAutoFields, validateTeamFieldChanges, buildAutomatedStatusHistoryEntry, getEffectiveApprovalState, computeClaimPdfSnapshotHash } from './domain';
 import { AppUser, generateInitialUsers, DEFAULT_ADMIN_USER } from './auth';
 
 export interface Repository {
@@ -86,6 +86,24 @@ export class MockRepository implements Repository {
       const effective = getEffectiveApprovalState(claimToSave);
       if (!effective.canProceedToLevel2 && claimToSave.importExportApproval?.status && claimToSave.importExportApproval.status !== 'Pending') {
         throw new Error('Sequential Approval Violation: Level 1 (Service In-charge) approval is mandatory before Import & Export In-charge approval.');
+      }
+      if (existing?.finalSubmission?.status === 'Submitted' && claimToSave.finalSubmission?.status === 'Submitted' && existing.finalSubmission.submittedAt !== claimToSave.finalSubmission.submittedAt) {
+        throw new Error('Duplicate Submission Blocked: This claim has already been finalized and submitted.');
+      }
+      if (claimToSave.finalSubmission?.status === 'Submitted' && existing?.finalSubmission?.status !== 'Submitted') {
+        const expectedHash = computeClaimPdfSnapshotHash(claimToSave);
+        if (!effective.isFullyApproved) {
+          throw new Error('Sequential Workflow Violation: Level 1 and Level 2 approvals must be completed before final submission.');
+        }
+        if (!claimToSave.pdfReview?.reviewed || claimToSave.pdfReview.snapshotHash !== expectedHash) {
+          throw new Error('PDF Review Required: Claims Sheet PDF must be generated and reviewed for the latest claim details before submission.');
+        }
+      }
+      if (claimToSave.principalNewPartInwardIn === 'Head Office') {
+        claimToSave = { ...claimToSave, principalNewPartInwardBranch: '' };
+      }
+      if (claimToSave.category !== 'Other') {
+        claimToSave = { ...claimToSave, categoryOtherRemark: '' };
       }
       const auto = computeAutoFields(claimToSave);
       claimToSave = {
